@@ -56,6 +56,7 @@ fn main() {
             app_core::get_diagnostics,
             app_core::get_config,
             app_core::get_history,
+            app_core::get_hwinfo_sensors,
             app_core::get_fan_channels,
             app_core::get_fan_curves,
             app_core::get_lighting_zones,

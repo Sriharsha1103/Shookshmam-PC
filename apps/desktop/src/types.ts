@@ -64,6 +64,43 @@ export interface Diagnostics {
   errored: number;
 }
 
+// --- HWiNFO Gadget Registry metadata ---
+
+export type HWInfoSensorCategory =
+  | 'Temperature'
+  | 'Clock'
+  | 'Utilization'
+  | 'Voltage'
+  | 'Current'
+  | 'Power'
+  | 'Fan'
+  | 'Memory'
+  | 'Storage'
+  | 'Network'
+  | 'Performance'
+  | 'Other';
+
+export interface HWInfoSensor {
+  name: string;
+  device_id: string;
+  category: HWInfoSensorCategory;
+  type_prefix: string;
+  index: number;
+  color: number;
+  in_vsb: boolean;
+  vsb_idx: number;
+}
+
+export interface HWInfoDevice {
+  id: string;
+  sensors: Record<string, HWInfoSensor>;
+}
+
+export interface HWInfoInventory {
+  devices: Record<string, HWInfoDevice>;
+  discovered_at: number;
+}
+
 // --- Phase 3: cooling ---
 
 export interface ChannelInfo {

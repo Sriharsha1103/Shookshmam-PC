@@ -10,9 +10,10 @@ use serde::Serialize;
 use shookshmam_adapter_linux::HwmonProvider;
 use shookshmam_adapter_system::SystemProvider;
 #[cfg(target_os = "windows")]
-use shookshmam_adapter_windows::WindowsSensorProvider;
+use shookshmam_adapter_windows::{WindowsSensorProvider, HWInfoVSBProvider};
 use shookshmam_hardware_core::{
     now_unix_ms, CollectResult, Diagnostics, ProviderStatus, Registry,
+    discover_hwinfo_metadata, HWInfoInventory,
 };
 use shookshmam_sensor_model::{DeviceDescriptor, Snapshot};
 use shookshmam_telemetry::{
@@ -84,7 +85,10 @@ impl Core {
         // temps and fan speeds. On Linux, hwmon adds board/CPU temps and fan tachometers.
         registry.register(Box::new(SystemProvider::new()));
         #[cfg(target_os = "windows")]
-        registry.register(Box::new(WindowsSensorProvider::new()));
+        {
+            registry.register(Box::new(WindowsSensorProvider::new()));
+            registry.register(Box::new(HWInfoVSBProvider::new()));
+        }
         #[cfg(target_os = "linux")]
         registry.register(Box::new(HwmonProvider::new()));
 
@@ -262,6 +266,11 @@ pub fn get_history(
 ) -> Result<Vec<Sample>, String> {
     let core = state.0.lock().map_err(|e| e.to_string())?;
     core.history.query(&sensor_id, from_ms, to_ms)
+}
+
+#[tauri::command]
+pub fn get_hwinfo_sensors() -> Result<HWInfoInventory, String> {
+    discover_hwinfo_metadata()
 }
 
 // ---------------------------------------------------------------------------

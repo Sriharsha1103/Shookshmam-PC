@@ -10,7 +10,7 @@ import type {
   Snapshot,
 } from './types';
 import { getConfig, getDiagnostics, getSnapshot, isTauri, onSnapshot } from './api';
-import { CoolingPanel, LightingPanel, ProfilesPanel } from './panels';
+import { CoolingPanel, LightingPanel, ProfilesPanel, SensorsPanel } from './panels';
 
 const CATEGORY_ORDER: SensorCategory[] = [
   'temperature',
@@ -43,9 +43,10 @@ const STATUS_LABEL: Record<SensorStatus, string> = {
   error: 'error',
 };
 
-type Tab = 'monitoring' | 'cooling' | 'lighting' | 'profiles';
+type Tab = 'monitoring' | 'sensors' | 'cooling' | 'lighting' | 'profiles';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'monitoring', label: 'Monitoring' },
+  { id: 'sensors', label: 'Sensors' },
   { id: 'cooling', label: 'Cooling' },
   { id: 'lighting', label: 'Lighting' },
   { id: 'profiles', label: 'Profiles' },
@@ -96,42 +97,213 @@ function ReadingCard({ reading }: { reading: SensorReading }) {
   );
 }
 
+function usable(r: SensorReading | null | undefined): r is SensorReading {
+  return !!r && (r.status === 'available' || r.status === 'stale') && r.value !== null;
+}
+
+function Gauge({
+  frac,
+  accent,
+  valueText,
+  subText,
+  size = 128,
+}: {
+  frac: number;
+  accent: string;
+  valueText: string;
+  subText: string;
+  size?: number;
+}) {
+  const stroke = 11;
+  const cx = size / 2;
+  const r = cx - stroke;
+  const c = 2 * Math.PI * r;
+  const f = Math.max(0, Math.min(1, Number.isFinite(frac) ? frac : 0));
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="gauge">
+      <circle cx={cx} cy={cx} r={r} fill="none" stroke="#2a3340" strokeWidth={stroke} />
+      <circle
+        cx={cx}
+        cy={cx}
+        r={r}
+        fill="none"
+        stroke={accent}
+        strokeWidth={stroke}
+        strokeLinecap="round"
+        strokeDasharray={`${f * c} ${c}`}
+        transform={`rotate(-90 ${cx} ${cx})`}
+      />
+      <text x={cx} y={cx} textAnchor="middle" dominantBaseline="middle" className="gauge-value">
+        {valueText}
+      </text>
+      <text x={cx} y={cx + 20} textAnchor="middle" className="gauge-sub">
+        {subText}
+      </text>
+    </svg>
+  );
+}
+
+function StatRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="stat">
+      <span className="stat-label">{label}</span>
+      <span className="stat-val">{value}</span>
+    </div>
+  );
+}
+
+function clockStr(r: SensorReading | null): string {
+  if (!usable(r)) return 'n/a';
+  const v = r.value as number;
+  return v >= 1000 ? `${(v / 1000).toFixed(2)} GHz` : `${v.toFixed(0)} MHz`;
+}
+function tempStr(r: SensorReading | null): string {
+  return usable(r) ? `${(r.value as number).toFixed(1)} °C` : 'n/a';
+}
+
 function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error: string | null }) {
-  const grouped = useMemo(() => {
-    const map = new Map<SensorCategory, SensorReading[]>();
-    for (const r of snapshot?.readings ?? []) {
-      const list = map.get(r.category) ?? [];
-      list.push(r);
-      map.set(r.category, list);
-    }
-    return map;
-  }, [snapshot]);
+  const rs = snapshot?.readings ?? [];
+  const byId = (id: string) => rs.find((x) => x.id === id) ?? null;
+  const temps = rs.filter((x) => x.category === 'temperature');
+  const fans = rs.filter((x) => x.category === 'fan_speed');
+
+  const cpuUsage = byId('cpu.utilization.total');
+  const cpuClock = byId('cpu.frequency.core');
+  const cpuCores = byId('cpu.cores');
+  const cpuTemp =
+    temps.find((t) => usable(t) && /cpu|tctl|k10|package|core/i.test(t.name + t.id)) ?? null;
+
+  const gpuUsage = byId('gpu.utilization.core') ?? byId('gpu.utilization.total');
+  const gpuClock = byId('gpu.frequency.core');
+  const gpuTemp =
+    temps.find((t) => usable(t) && /gpu|hotspot|edge|amdgpu/i.test(t.name + t.id)) ?? null;
+
+  const memUsed = byId('mem.used');
+  const memTotal = byId('mem.total');
+  const memAvail = byId('mem.available');
+
+  const cpuPct = usable(cpuUsage) ? (cpuUsage.value as number) : null;
+  const gpuPct = usable(gpuUsage) ? (gpuUsage.value as number) : null;
+  const memUsedGb = usable(memUsed) ? (memUsed.value as number) / 1e9 : null;
+  const memTotalGb = usable(memTotal) ? (memTotal.value as number) / 1e9 : null;
+  const memFrac = memUsedGb !== null && memTotalGb ? memUsedGb / memTotalGb : 0;
+
+  if (error) {
+    return (
+      <section className="notice">
+        <strong>Telemetry unavailable.</strong>
+        <br />
+        {error}
+      </section>
+    );
+  }
+  if (rs.length === 0) {
+    return <section className="notice">Awaiting first telemetry snapshot…</section>;
+  }
 
   return (
     <>
-      {error && (
-        <section className="notice">
-          <strong>Telemetry unavailable.</strong>
-          <br />
-          {error}
-        </section>
-      )}
-      {CATEGORY_ORDER.filter((c) => grouped.has(c)).map((category) => (
-        <section key={category} className="group">
-          <h3 className="group-title">{CATEGORY_LABEL[category]}</h3>
-          <div className="grid">
-            {grouped
-              .get(category)!
-              .sort((a, b) => a.name.localeCompare(b.name))
-              .map((r) => (
-                <ReadingCard key={r.id} reading={r} />
-              ))}
+      <div className="panels">
+        <article className="panel">
+          <div className="panel-head">
+            <span className="panel-title">CPU</span>
+            <small className="muted">{cpuUsage?.source ?? ''}</small>
           </div>
-        </section>
-      ))}
-      {!error && (snapshot?.readings.length ?? 0) === 0 && (
-        <section className="notice">Awaiting first telemetry snapshot…</section>
-      )}
+          <div className="panel-body">
+            <Gauge
+              frac={(cpuPct ?? 0) / 100}
+              accent="#6fd3a0"
+              valueText={cpuPct !== null ? `${cpuPct.toFixed(0)}%` : 'n/a'}
+              subText="USAGE"
+            />
+            <div className="stats">
+              <StatRow label="Temp" value={tempStr(cpuTemp)} />
+              <StatRow label="Clock" value={clockStr(cpuClock)} />
+              <StatRow label="Cores" value={usable(cpuCores) ? `${cpuCores.value}` : 'n/a'} />
+            </div>
+          </div>
+        </article>
+
+        <article className="panel">
+          <div className="panel-head">
+            <span className="panel-title">GPU</span>
+            <small className="muted">{gpuUsage?.source ?? ''}</small>
+          </div>
+          <div className="panel-body">
+            <Gauge
+              frac={(gpuPct ?? 0) / 100}
+              accent="#8c78ff"
+              valueText={gpuPct !== null ? `${gpuPct.toFixed(0)}%` : 'n/a'}
+              subText="USAGE"
+            />
+            <div className="stats">
+              <StatRow label="Temp" value={tempStr(gpuTemp)} />
+              <StatRow label="Clock" value={clockStr(gpuClock)} />
+              {gpuPct === null && <small className="muted">Not exposed on this platform yet.</small>}
+            </div>
+          </div>
+        </article>
+
+        <article className="panel">
+          <div className="panel-head">
+            <span className="panel-title">MEMORY</span>
+            <small className="muted">{memUsed?.source ?? ''}</small>
+          </div>
+          <div className="panel-body">
+            <Gauge
+              frac={memFrac}
+              accent="#e8b64b"
+              valueText={memUsedGb !== null ? `${memUsedGb.toFixed(1)}` : 'n/a'}
+              subText="GB USED"
+            />
+            <div className="stats">
+              <StatRow label="Total" value={memTotalGb !== null ? `${memTotalGb.toFixed(1)} GB` : 'n/a'} />
+              <StatRow
+                label="Available"
+                value={usable(memAvail) ? `${((memAvail.value as number) / 1e9).toFixed(1)} GB` : 'n/a'}
+              />
+              <StatRow
+                label="In use"
+                value={memFrac ? `${(memFrac * 100).toFixed(0)}%` : 'n/a'}
+              />
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <div className="panels">
+        <article className="panel">
+          <div className="panel-head">
+            <span className="panel-title">TEMPERATURES</span>
+          </div>
+          <div className="tele-list">
+            {temps.length === 0 && <small className="muted">No temperature sensors exposed.</small>}
+            {temps.map((t) => (
+              <div key={t.id} className="stat">
+                <span className="stat-label">{t.name}</span>
+                <span className="stat-val">{formatValue(t)}</span>
+              </div>
+            ))}
+          </div>
+        </article>
+
+        <article className="panel">
+          <div className="panel-head">
+            <span className="panel-title">FANS</span>
+          </div>
+          <div className="tele-list">
+            {fans.length === 0 && (
+              <small className="muted">No fan tachometers exposed on this platform.</small>
+            )}
+            {fans.map((fn) => (
+              <div key={fn.id} className="stat">
+                <span className="stat-label">{fn.name}</span>
+                <span className="stat-val">{formatValue(fn)}</span>
+              </div>
+            ))}
+          </div>
+        </article>
+      </div>
     </>
   );
 }
@@ -199,6 +371,7 @@ function App() {
       )}
 
       {tab === 'monitoring' && <MonitoringView snapshot={snapshot} error={error} />}
+      {tab === 'sensors' && <SensorsPanel />}
       {tab === 'cooling' && <CoolingPanel />}
       {tab === 'lighting' && <LightingPanel />}
       {tab === 'profiles' && <ProfilesPanel />}

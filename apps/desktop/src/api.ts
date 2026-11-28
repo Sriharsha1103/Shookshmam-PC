@@ -11,6 +11,7 @@ import type {
   Diagnostics,
   Effect,
   FanCurve,
+  HWInfoInventory,
   LightingZone,
   Profile,
   Rgb,
@@ -33,6 +34,10 @@ export function getConfig(): Promise<AppConfig> {
 
 export function getDiagnostics(): Promise<Diagnostics> {
   return invoke<Diagnostics>('get_diagnostics');
+}
+
+export function getHWInfoSensors(): Promise<HWInfoInventory> {
+  return invoke<HWInfoInventory>('get_hwinfo_sensors');
 }
 
 export function onSnapshot(cb: (snap: Snapshot) => void): Promise<UnlistenFn> {

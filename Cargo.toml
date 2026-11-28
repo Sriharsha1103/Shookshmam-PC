@@ -9,6 +9,7 @@ members = [
   "crates/control",
   "crates/lighting",
   "crates/profiles",
+  "adapters/system",
   "adapters/windows",
   "adapters/linux",
   "adapters/thermalright",
@@ -36,15 +37,17 @@ shookshmam-device-model = { path = "crates/device-model" }
 shookshmam-control = { path = "crates/control" }
 shookshmam-lighting = { path = "crates/lighting" }
 shookshmam-profiles = { path = "crates/profiles" }
-shookshmam-adapter-linux = { path = "adapters/linux" }
+shookshmam-adapter-system = { path = "adapters/system" }
 shookshmam-adapter-windows = { path = "adapters/windows" }
-shookshmam-adapter-thermalright = { path = "adapters/thermalright" }
-shookshmam-adapter-lianli = { path = "adapters/lianli" }
+shookshmam-adapter-linux = { path = "adapters/linux" }
+# Device adapters below are workspace members (built/tested) but not yet wired
+# into the desktop shell; they depend on other workspace crates directly.
 
 # External crates
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
+sysinfo = "0.33"
 
 [profile.release]
 # Smaller, faster release binaries for the packaged desktop app.
