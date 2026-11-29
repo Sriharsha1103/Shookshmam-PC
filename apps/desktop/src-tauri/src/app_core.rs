@@ -10,7 +10,10 @@ use serde::Serialize;
 use shookshmam_adapter_linux::HwmonProvider;
 use shookshmam_adapter_system::SystemProvider;
 #[cfg(target_os = "windows")]
-use shookshmam_adapter_windows::{WindowsSensorProvider, HWInfoVSBProvider, openrgb::OpenRGBProvider};
+use shookshmam_adapter_windows::{
+    WindowsSensorProvider, HWInfoVSBProvider, openrgb::OpenRGBProvider,
+    adlx_provider::ADLXProvider,
+};
 use shookshmam_hardware_core::{
     now_unix_ms, CollectResult, Diagnostics, ProviderStatus, Registry,
     discover_hwinfo_metadata, HWInfoInventory,
@@ -95,6 +98,7 @@ impl Core {
         {
             registry.register(Box::new(WindowsSensorProvider::new()));
             registry.register(Box::new(HWInfoVSBProvider::new()));
+            registry.register(Box::new(ADLXProvider::new()));
         }
         #[cfg(target_os = "linux")]
         registry.register(Box::new(HwmonProvider::new()));
