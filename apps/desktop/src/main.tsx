@@ -422,29 +422,43 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
           </div>
           <div className="tele-list">
             {(() => {
-              const gpuFans = fans.filter((fn) => {
-                const name = (fn.name || '').toLowerCase();
-                return name.includes('gpu') && name.includes('fan');
+              const gpuFanRpm = fans.find((fn) => {
+                const id = (fn.id || '').toLowerCase();
+                return id.includes('gpu') && id.includes('fan') && id.includes('speed');
               });
 
-              if (gpuFans.length === 0) {
-                return <small className="muted">No GPU fan tachometer exposed on this platform.</small>;
+              const gpuFanPwm = rs.find((r) => {
+                const id = (r.id || '').toLowerCase();
+                return id.includes('gpu') && id.includes('fan') && id.includes('percentage');
+              });
+
+              if (!gpuFanRpm) {
+                return <small className="muted">No GPU fan telemetry exposed on this platform.</small>;
               }
 
-              return gpuFans.map((fn) => {
-                const rpmValue = usable(fn) ? (fn.value as number) : 0;
-                const isStopped = rpmValue === 0;
+              const rpmValue = usable(gpuFanRpm) ? (gpuFanRpm.value as number) : 0;
+              const isStopped = rpmValue === 0;
 
-                return (
-                  <div key={fn.id} className="stat">
-                    <span className="stat-label">GPU Fan</span>
+              return (
+                <>
+                  <div className="stat">
+                    <span className="stat-label">GPU Fan RPM</span>
                     <span className="stat-val">
-                      {formatValue(fn)}
-                      {isStopped && usable(fn) && <small className="muted"> · Fan stopped</small>}
+                      {formatValue(gpuFanRpm)}
+                      {isStopped && usable(gpuFanRpm) && <small className="muted"> · Fan stopped</small>}
                     </span>
                   </div>
-                );
-              });
+                  {gpuFanPwm && usable(gpuFanPwm) && (
+                    <div className="stat">
+                      <span className="stat-label">GPU Fan PWM</span>
+                      <span className="stat-val">{formatValue(gpuFanPwm)}</span>
+                    </div>
+                  )}
+                  <small className="muted" style={{ marginTop: '8px', display: 'block' }}>
+                    PWM control unavailable (read-only mode)
+                  </small>
+                </>
+              );
             })()}
           </div>
         </article>
