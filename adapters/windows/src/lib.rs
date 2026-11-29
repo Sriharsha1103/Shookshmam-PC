@@ -522,9 +522,20 @@ impl SensorProvider for HWInfoVSBProvider {
 
             // Include device name (hardware model) in the sensor name for UI access
             // Format: "Device: Label" e.g. "CPU [#0]: AMD Ryzen 5 5600G: CPU (Tctl/Tdie)"
-            // If the sensor is a CPU reading and HWiNFO doesn't include the model, add it from Windows
-            let sensor_name = if vsb_reading.sensor.to_lowercase().starts_with("cpu") && !vsb_reading.sensor.contains(':') && cpu_model.is_some() {
-                format!("{}: {}: {}", vsb_reading.sensor, cpu_model.as_ref().unwrap(), vsb_reading.label)
+            // If it's a CPU reading and doesn't already have a known CPU model, add one from Windows
+            let sensor_name = if vsb_reading.sensor.to_lowercase().starts_with("cpu") && cpu_model.is_some() {
+                let sensor_lower = vsb_reading.sensor.to_lowercase();
+                // Check if sensor already contains a known CPU brand
+                let has_model = sensor_lower.contains("ryzen") || sensor_lower.contains("intel")
+                    || sensor_lower.contains("core") || sensor_lower.contains("amd");
+
+                if has_model {
+                    // Already has model in sensor field
+                    format!("{}: {}", vsb_reading.sensor, vsb_reading.label)
+                } else {
+                    // Add CPU model from Windows
+                    format!("{}: {}: {}", vsb_reading.sensor, cpu_model.as_ref().unwrap(), vsb_reading.label)
+                }
             } else {
                 format!("{}: {}", vsb_reading.sensor, vsb_reading.label)
             };
