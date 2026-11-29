@@ -201,22 +201,38 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
       .join(' ');
   };
 
-  // Get actual CPU name from HWiNFO sensor readings
-  // Format: "CPU [#0]: AMD Ryzen 5 5600G: CPU (Tctl/Tdie)" -> "CPU [#0]: AMD Ryzen 5 5600G"
+  // Get actual CPU name from HWiNFO sensor readings or Windows query
+  // Expected formats:
+  // 1. "CPU [#0]: AMD Ryzen 5 5600G: CPU (Tctl/Tdie)" (backend added model)
+  // 2. "CPU [#0]: CPU (Tctl/Tdie)" (backend couldn't add model)
   const getCpuName = (): string => {
+    // Try to find CPU model from sensor name
     for (const r of rs) {
       const id = (r.id || '').toLowerCase();
       const name = (r.name || '');
 
-      // Match HWiNFO CPU sensors (hwinfo.cpu__....)
       if (id.includes('hwinfo.cpu')) {
-        // Extract device name from sensor name: "CPU [#0]: AMD Ryzen 5 5600G: CPU (Tctl/Tdie)"
         const parts = name.split(': ');
+
+        // Case 1: "CPU [#0]: AMD Ryzen 5 5600G: CPU (Tctl/Tdie)" (3+ parts)
         if (parts.length >= 3) {
-          // Return "CPU [#0]: AMD Ryzen 5 5600G"
           const deviceName = parts.slice(0, 2).join(': ');
           if (deviceName.includes('Ryzen') || deviceName.includes('Intel') || deviceName.includes('AMD')) {
             return deviceName;
+          }
+        }
+
+        // Case 2: "CPU [#0]: CPU (Tctl/Tdie)" (2 parts) - try to query model separately
+        if (parts.length === 2) {
+          // Extract model from Windows WMI via snapshot if available
+          // Look for other readings that might have model info
+          const cpuModel = rs.find(r => {
+            const rid = (r.id || '').toLowerCase();
+            return rid.includes('hwinfo.cpu') && (r.name || '').match(/ryzen|intel|core/i);
+          });
+          if (cpuModel) {
+            const match = (cpuModel.name || '').match(/(AMD Ryzen [0-9]+\s+[0-9]+[a-z]?|Intel.*?(?=:|$))/i);
+            if (match) return match[1].trim();
           }
         }
       }

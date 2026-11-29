@@ -213,6 +213,7 @@ fn query_fan_speeds() -> Result<Vec<(String, f64)>, HardwareError> {
 
 /// Query WMI for CPU model name via PowerShell.
 /// Returns the CPU model (e.g., "AMD Ryzen 5 5600G").
+/// Trims whitespace and returns a clean model name.
 fn query_cpu_model() -> Result<String, HardwareError> {
     let output = Command::new("powershell")
         .args(&[
@@ -223,24 +224,34 @@ fn query_cpu_model() -> Result<String, HardwareError> {
         .output()
         .map_err(|e| HardwareError::Io(format!("PowerShell exec failed: {}", e)))?;
 
-    if !output.status.success() {
-        return Err(HardwareError::Io("Failed to query CPU model".into()));
-    }
-
+    // Don't check status - WMI might succeed but PowerShell status can be false for other reasons
     let stdout = String::from_utf8(output.stdout)
         .map_err(|e| HardwareError::Io(format!("UTF-8 decode: {}", e)))?;
 
-    // Parse JSON to get the Name field
     let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        return Err(HardwareError::Io("Empty WMI response".into()));
+    }
+
+    // Try parsing as JSON first
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
         if let Some(name) = value.get("Name") {
             if let Some(name_str) = name.as_str() {
-                return Ok(name_str.to_string());
+                let cleaned = name_str.trim().to_string();
+                if !cleaned.is_empty() {
+                    return Ok(cleaned);
+                }
             }
         }
     }
 
-    Err(HardwareError::Io("Could not parse CPU model".into()))
+    // Fallback: if it's just plain text, use it directly (sometimes WMI returns unquoted)
+    let cleaned = trimmed.trim_matches('"').trim().to_string();
+    if !cleaned.is_empty() && (cleaned.to_lowercase().contains("ryzen") || cleaned.to_lowercase().contains("intel")) {
+        return Ok(cleaned);
+    }
+
+    Err(HardwareError::Io("Could not parse CPU model from WMI".into()))
 }
 
 /// Parse PowerShell JSON output containing an array of objects or a single object.
