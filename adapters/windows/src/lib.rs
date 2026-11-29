@@ -17,6 +17,7 @@ use serde_json;
 use shookshmam_hardware_core::{now_unix_ms, HardwareError, SensorProvider};
 use shookshmam_sensor_model::{DeviceDescriptor, DeviceKind, SensorCategory, SensorReading, SensorStatus};
 
+pub mod adlx_provider;
 pub mod hwinfo_vsb;
 pub mod openrgb;
 pub mod openrgb_fixtures;
@@ -484,11 +485,15 @@ impl SensorProvider for HWInfoVSBProvider {
                 slug(&vsb_reading.label)
             );
 
+            // Include device name (hardware model) in the sensor name for UI access
+            // Format: "Device: Label" e.g. "CPU [#0]: AMD Ryzen 5 5600G: CPU (Tctl/Tdie)"
+            let sensor_name = format!("{}: {}", vsb_reading.sensor, vsb_reading.label);
+
             if let Some(numeric) = vsb_reading.numeric_value {
                 readings.push(SensorReading::available(
                     sensor_id,
                     "hwinfo-vsb-0",
-                    vsb_reading.label.clone(),
+                    sensor_name,
                     category,
                     numeric,
                     HWINFO_VSB_SOURCE,
@@ -498,7 +503,7 @@ impl SensorProvider for HWInfoVSBProvider {
                 readings.push(SensorReading::without_value(
                     sensor_id,
                     "hwinfo-vsb-0",
-                    vsb_reading.label.clone(),
+                    sensor_name,
                     category,
                     HWINFO_VSB_SOURCE,
                     SensorStatus::Unavailable,

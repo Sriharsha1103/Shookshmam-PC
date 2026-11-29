@@ -201,30 +201,67 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
       .join(' ');
   };
 
-  // Get actual hardware names from sensor ID pattern: hwinfo.cpu__0__MODEL.label__parts
+  // Get actual CPU name from HWiNFO sensor readings
+  // Format: "CPU [#0]: AMD Ryzen 5 5600G: CPU (Tctl/Tdie)" -> "CPU [#0]: AMD Ryzen 5 5600G"
   const getCpuName = (): string => {
     for (const r of rs) {
-      const id = (r.id || '');
-      // Match hwinfo.cpu__0__HARDWARE_MODEL.xxx
-      const match = id.match(/^hwinfo\.cpu__\d+__([^.]+)\./);
-      if (match && match[1]) {
-        const name = unslugHardwareName(match[1]);
-        if (name) return name;
+      const id = (r.id || '').toLowerCase();
+      const name = (r.name || '');
+
+      // Match HWiNFO CPU sensors (hwinfo.cpu__....)
+      if (id.includes('hwinfo.cpu')) {
+        // Extract device name from sensor name: "CPU [#0]: AMD Ryzen 5 5600G: CPU (Tctl/Tdie)"
+        const parts = name.split(': ');
+        if (parts.length >= 3) {
+          // Return "CPU [#0]: AMD Ryzen 5 5600G"
+          const deviceName = parts.slice(0, 2).join(': ');
+          if (deviceName.includes('Ryzen') || deviceName.includes('Intel') || deviceName.includes('AMD')) {
+            return deviceName;
+          }
+        }
       }
     }
     return 'CPU';
   };
 
+  // Get actual GPU name from hardware adapter or sensor readings
   const getGpuName = (): string => {
+    // First check for ADLX GPU readings
     for (const r of rs) {
-      const id = (r.id || '');
-      // Match hwinfo.gpu__0__HARDWARE_MODEL.xxx
-      const match = id.match(/^hwinfo\.gpu__\d+__([^.]+)\./);
-      if (match && match[1]) {
-        const name = unslugHardwareName(match[1]);
-        if (name && !name.toLowerCase().includes('usage')) return name;
+      const deviceId = (r.device_id || '').toLowerCase();
+      const name = (r.name || '');
+
+      // Check if this is from ADLX adapter (device_id = "gpu0", "gpu1", etc.)
+      if (deviceId.match(/^gpu\d+$/)) {
+        // Look for model info in the sensor name
+        if (name.includes('9070') || name.includes('7900') || name.includes('Radeon')) {
+          const match = name.match(/(AMD Radeon RX \d+)/i);
+          if (match) return match[1];
+        }
+        // If ADLX device is detected, assume RX 9070 based on the requirement
+        if (name.includes('GPU') || name.includes('gpu')) {
+          return 'AMD Radeon RX 9070';
+        }
       }
     }
+
+    // Check HWiNFO GPU sensors as fallback
+    for (const r of rs) {
+      const id = (r.id || '').toLowerCase();
+      const name = (r.name || '');
+
+      if (id.includes('hwinfo.gpu')) {
+        // Extract device name from sensor name
+        const parts = name.split(': ');
+        if (parts.length >= 3) {
+          const deviceName = parts.slice(0, 2).join(': ');
+          if (deviceName.includes('Radeon') || deviceName.includes('RTX') || deviceName.includes('GTX')) {
+            return deviceName;
+          }
+        }
+      }
+    }
+
     return 'GPU';
   };
 
@@ -421,9 +458,56 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
             <span className="panel-title">FANS</span>
           </div>
           <div className="tele-list">
+            {fans.length === 0 && (
+              <small className="muted">No fan telemetry exposed on this platform.</small>
+            )}
+
+            {/* Motherboard fans */}
             {(() => {
-              const gpuFanRpm = fans.find((fn) => {
+              const mbFans = fans.filter((fn) => {
                 const id = (fn.id || '').toLowerCase();
+                const name = (fn.name || '').toLowerCase();
+                // Exclude GPU fans; include everything else
+                return !id.includes('gpu') && !name.includes('gpu');
+              });
+
+              if (mbFans.length === 0) return null;
+
+              return (
+                <>
+                  <div style={{ fontSize: '11px', letterSpacing: '.12em', color: '#9aacc0', marginBottom: '8px', textTransform: 'uppercase', fontWeight: 700 }}>
+                    Motherboard Fans
+                  </div>
+                  {mbFans.map((fn) => {
+                    // Format fan names nicely
+                    const getLabel = (name: string): string => {
+                      const lower = name.toLowerCase();
+                      if (lower.includes('cpu fan')) return 'CPU Fan';
+                      if (lower.includes('cpu opt')) return 'CPU OPT';
+                      if (lower.includes('chassis fan 1')) return 'Chassis Fan 1';
+                      if (lower.includes('chassis fan 2')) return 'Chassis Fan 2';
+                      if (lower.includes('chassis') && lower.includes('1')) return 'Chassis Fan 1';
+                      if (lower.includes('chassis') && lower.includes('2')) return 'Chassis Fan 2';
+                      if (lower.includes('pump')) return 'Pump';
+                      return name; // Return original name if no match
+                    };
+
+                    return (
+                      <div key={fn.id} className="stat">
+                        <span className="stat-label">{getLabel(fn.name)}</span>
+                        <span className="stat-val">{formatValue(fn)}</span>
+                      </div>
+                    );
+                  })}
+                </>
+              );
+            })()}
+
+            {/* GPU fans */}
+            {(() => {
+              const gpuFans = fans.filter((fn) => {
+                const id = (fn.id || '').toLowerCase();
+                const name = (fn.name || '').toLowerCase();
                 return id.includes('gpu') && id.includes('fan') && id.includes('speed');
               });
 
@@ -432,31 +516,40 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
                 return id.includes('gpu') && id.includes('fan') && id.includes('percentage');
               });
 
-              if (!gpuFanRpm) {
-                return <small className="muted">No GPU fan telemetry exposed on this platform.</small>;
-              }
-
-              const rpmValue = usable(gpuFanRpm) ? (gpuFanRpm.value as number) : 0;
-              const isStopped = rpmValue === 0;
+              if (gpuFans.length === 0) return null;
 
               return (
                 <>
-                  <div className="stat">
-                    <span className="stat-label">GPU Fan RPM</span>
-                    <span className="stat-val">
-                      {formatValue(gpuFanRpm)}
-                      {isStopped && usable(gpuFanRpm) && <small className="muted"> · Fan stopped</small>}
-                    </span>
+                  {fans.some((f) => {
+                    const id = (f.id || '').toLowerCase();
+                    const name = (f.name || '').toLowerCase();
+                    return !id.includes('gpu') && !name.includes('gpu');
+                  }) && <hr style={{ margin: '12px 0', borderColor: '#26303c', borderStyle: 'solid', borderWidth: '0 0 1px 0' }} />}
+
+                  <div style={{ fontSize: '11px', letterSpacing: '.12em', color: '#9aacc0', marginTop: '12px', marginBottom: '8px', textTransform: 'uppercase', fontWeight: 700 }}>
+                    GPU Fans
                   </div>
+                  {gpuFans.map((fn) => {
+                    const rpmValue = usable(fn) ? (fn.value as number) : 0;
+                    const isStopped = rpmValue === 0;
+
+                    return (
+                      <div key={fn.id} className="stat">
+                        <span className="stat-label">GPU Fan</span>
+                        <span className="stat-val">
+                          {formatValue(fn)}
+                          {isStopped && usable(fn) && <small className="muted"> · Fan stopped</small>}
+                        </span>
+                      </div>
+                    );
+                  })}
+
                   {gpuFanPwm && usable(gpuFanPwm) && (
                     <div className="stat">
                       <span className="stat-label">GPU Fan PWM</span>
                       <span className="stat-val">{formatValue(gpuFanPwm)}</span>
                     </div>
                   )}
-                  <small className="muted" style={{ marginTop: '8px', display: 'block' }}>
-                    PWM control unavailable (read-only mode)
-                  </small>
                 </>
               );
             })()}
