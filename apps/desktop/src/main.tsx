@@ -202,22 +202,22 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
   };
 
   // Get actual CPU name from HWiNFO sensor readings
+  // Format: "CPU [#0]: AMD Ryzen 5 5600G: CPU (Tctl/Tdie)" -> "CPU [#0]: AMD Ryzen 5 5600G"
   const getCpuName = (): string => {
     for (const r of rs) {
       const id = (r.id || '').toLowerCase();
       const name = (r.name || '');
 
-      // Match HWiNFO CPU sensors
+      // Match HWiNFO CPU sensors (hwinfo.cpu__....)
       if (id.includes('hwinfo.cpu')) {
-        // Extract CPU model from sensor name
-        // Possible formats:
-        // "CPU [#0]: AMD Ryzen 5 5600G: CPU (Tctl/Tdie)"
-        // "AMD Ryzen 5 5600G: CPU (Tctl/Tdie)"
-
-        // Look for CPU model pattern
-        const cpuMatch = name.match(/(AMD Ryzen \d+ \d+[a-z]?|Intel [^:,\n]+)/i);
-        if (cpuMatch && cpuMatch[1]) {
-          return cpuMatch[1].trim();
+        // Extract device name from sensor name: "CPU [#0]: AMD Ryzen 5 5600G: CPU (Tctl/Tdie)"
+        const parts = name.split(': ');
+        if (parts.length >= 3) {
+          // Return "CPU [#0]: AMD Ryzen 5 5600G"
+          const deviceName = parts.slice(0, 2).join(': ');
+          if (deviceName.includes('Ryzen') || deviceName.includes('Intel') || deviceName.includes('AMD')) {
+            return deviceName;
+          }
         }
       }
     }
@@ -467,18 +467,8 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
               const mbFans = fans.filter((fn) => {
                 const id = (fn.id || '').toLowerCase();
                 const name = (fn.name || '').toLowerCase();
-
-                // Exclude GPU fans
-                if (id.includes('gpu') || name.includes('gpu')) return false;
-
-                // Exclude invalid entries that aren't actual fans
-                // VRAM, memory, intake, radiator (without actual fan identifier), AIO (without fan identifier)
-                const invalidPatterns = ['vram', 'vcore', 'vrm', 'memory', 'dimm', 'pump', 'intake', 'radiator', 'aio'];
-                const isInvalid = invalidPatterns.some(pattern => name.includes(pattern));
-                if (isInvalid) return false;
-
-                // Only include actual fan readings
-                return name.includes('fan') && id.includes('fan');
+                // Exclude GPU fans; include everything else
+                return !id.includes('gpu') && !name.includes('gpu');
               });
 
               if (mbFans.length === 0) return null;
@@ -515,25 +505,20 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
 
             {/* GPU fans */}
             {(() => {
-              // Filter for GPU fan RPM readings (not PWM)
+              // Try multiple filter patterns to catch GPU fan data
+              // Pattern 1: HWiNFO format "hwinfo.gpu...fan_speed"
+              // Pattern 2: ADLX format "gpu.fan.speed"
+              // Pattern 3: Generic GPU fan readings
               const gpuFans = fans.filter((fn) => {
                 const id = (fn.id || '').toLowerCase();
                 const name = (fn.name || '').toLowerCase();
 
-                // Check if it's a GPU fan RPM reading
+                // Check if it's a GPU fan reading
+                // Pattern: GPU device + fan sensor (don't require specific unit words)
                 const isGpuFan = (id.includes('gpu') || id.includes('radeon')) &&
-                                (id.includes('fan') || name.includes('fan')) &&
-                                // Exclude PWM/percentage readings (those are handled separately)
-                                !id.includes('percentage') && !id.includes('pwm');
+                                (id.includes('fan') || name.includes('fan'));
 
                 return isGpuFan;
-              });
-
-              // Remove duplicates - keep only unique GPU fan readings
-              const uniqueGpuFans = gpuFans.filter((fn, idx, arr) => {
-                const name = fn.name.toLowerCase();
-                // Keep first occurrence of each GPU fan
-                return arr.findIndex(f => f.name.toLowerCase() === name) === idx;
               });
 
               const gpuFanPwm = rs.find((r) => {
@@ -545,7 +530,7 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
                        (id.includes('pwm') || id.includes('percentage') || name.includes('pwm'));
               });
 
-              if (uniqueGpuFans.length === 0) {
+              if (gpuFans.length === 0) {
                 return null;
               }
 
@@ -560,7 +545,7 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
                   <div style={{ fontSize: '11px', letterSpacing: '.12em', color: '#9aacc0', marginTop: '12px', marginBottom: '8px', textTransform: 'uppercase', fontWeight: 700 }}>
                     GPU Fans
                   </div>
-                  {uniqueGpuFans.map((fn) => {
+                  {gpuFans.map((fn) => {
                     const rpmValue = usable(fn) ? (fn.value as number) : 0;
                     const isStopped = rpmValue === 0;
 
