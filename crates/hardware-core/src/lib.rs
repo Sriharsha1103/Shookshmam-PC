@@ -9,6 +9,8 @@ pub mod mock;
 mod provider;
 mod registry;
 pub mod hwinfo_registry;
+mod device_provider;
+pub mod device_registry;
 
 pub use diagnostics::Diagnostics;
 pub use provider::{HardwareError, SensorProvider};
@@ -16,6 +18,8 @@ pub use registry::{CollectResult, ProviderStatus, Registry};
 pub use hwinfo_registry::{
     discover_hwinfo_metadata, HWInfoDevice, HWInfoInventory, HWInfoSensor, SensorCategory,
 };
+pub use device_provider::{DeviceProvider, DeviceProviderError};
+pub use device_registry::{DeviceRegistry, DeviceCollectResult, DeviceProviderStatus};
 
 /// Current UTC time in Unix milliseconds. Centralized so tests can avoid it and
 /// pass explicit timestamps instead.

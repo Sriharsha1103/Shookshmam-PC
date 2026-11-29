@@ -18,6 +18,9 @@ use shookshmam_hardware_core::{now_unix_ms, HardwareError, SensorProvider};
 use shookshmam_sensor_model::{DeviceDescriptor, DeviceKind, SensorCategory, SensorReading, SensorStatus};
 
 pub mod hwinfo_vsb;
+pub mod openrgb;
+pub mod openrgb_fixtures;
+pub mod openrgb_protocol;
 
 pub const SOURCE: &str = "windows-sensors";
 pub const HWINFO_VSB_SOURCE: &str = "hwinfo-vsb";

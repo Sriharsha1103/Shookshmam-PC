@@ -67,6 +67,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_core::get_snapshot,
             app_core::get_devices,
+            app_core::discover_rgb_devices,
             app_core::get_diagnostics,
             app_core::get_config,
             app_core::get_history,

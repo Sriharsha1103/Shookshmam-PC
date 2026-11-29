@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type {
   ApplyPlan,
   ChannelInfo,
+  DeviceRecord,
   Effect,
   FanCurve,
   LightingZone,
@@ -12,6 +13,7 @@ import type {
   SensorCategory,
 } from './types';
 import {
+  discoverRgbDevices,
   getFanChannels,
   getFanCurves,
   getLightingZones,
@@ -21,6 +23,7 @@ import {
   previewEffect,
   previewProfile,
   getSnapshot,
+  setRgbColor,
 } from './api';
 
 function GatedNotice({ children }: { children: React.ReactNode }) {
@@ -148,68 +151,204 @@ function rgbCss(c: Rgb): string {
 }
 
 export function LightingPanel() {
-  const [zones, zErr] = useAsync<LightingZone[]>(getLightingZones, []);
-  const [selected, setSelected] = useState(0);
-  const [swatches, setSwatches] = useState<Rgb[]>([]);
-  const [previewErr, setPreviewErr] = useState<string | null>(null);
-  const ledCount = 16;
+  const [devices, devErr] = useAsync<DeviceRecord[]>(discoverRgbDevices, []);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  const [selectedZoneId, setSelectedZoneId] = useState<number | null>(null);
+  const [color, setColor] = useState({ r: 255, g: 0, b: 0 });
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!isTauri) return;
-    previewEffect(EFFECT_PRESETS[selected].effect, ledCount)
-      .then(setSwatches)
-      .catch((e) => setPreviewErr(String(e)));
-  }, [selected]);
+  const selectedDevice = devices?.find((d) => d.id === selectedDeviceId);
+  const selectedZone = selectedDevice?.rgb_details?.zones.find((z) => z.id === selectedZoneId);
+
+  const handleApplyColor = async () => {
+    if (!selectedDevice || selectedZone === undefined) return;
+
+    setLoading(true);
+    setMessage(null);
+    setError(null);
+
+    try {
+      // Extract device_id from "openrgb:1:..." format
+      const parts = selectedDevice.id.split(':');
+      if (parts.length < 2 || parts[0] !== 'openrgb') {
+        throw new Error('Invalid device ID format');
+      }
+      const deviceNum = parseInt(parts[1], 10);
+      if (isNaN(deviceNum)) {
+        throw new Error('Could not parse device number from ID');
+      }
+
+      const result = await setRgbColor(deviceNum, selectedZone.id, selectedZone.led_count, color.r, color.g, color.b);
+      setMessage(result);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (devErr && !devices) {
+    return (
+      <div>
+        <section className="notice notice-error">
+          <strong>Device discovery failed:</strong> {devErr}
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div>
       <GatedNotice>
-        Lighting writes are disabled. Each zone's electrical type is unverified (shown as
-        <em> unknown</em>); writes stay refused until the physical header type is confirmed.
+        Select an RGB device and zone to change lighting. Changes apply immediately to the hardware.
       </GatedNotice>
-      {zErr && <section className="notice">{zErr}</section>}
 
-      <h3 className="group-title">Zones</h3>
-      <div className="grid">
-        {(zones ?? []).map((z) => (
-          <article key={z.id} className="card-nodata">
-            <div className="card-head">
-              <p className="muted">{z.name.toUpperCase()}</p>
-              <span className="chip chip-unsupported">{z.electrical_type.replace(/_/g, ' ')}</span>
-            </div>
-            <h2 style={{ fontSize: 18 }}>{z.connector}</h2>
-            <small>
-              {z.led_count === null ? 'LED count unknown' : `${z.led_count} LEDs`} ·{' '}
-              {z.supported_effects.join(', ')}
-            </small>
-          </article>
-        ))}
-      </div>
+      {error && <section className="notice notice-error">{error}</section>}
+      {message && <section className="notice" style={{ color: '#6fd3a0' }}>{message}</section>}
 
-      <h3 className="group-title">Effect preview</h3>
-      <div className="effect-controls">
-        {EFFECT_PRESETS.map((p, i) => (
-          <button
-            key={p.label}
-            className={`tab ${i === selected ? 'tab-active' : ''}`}
-            onClick={() => setSelected(i)}
-          >
-            {p.label}
-          </button>
-        ))}
-      </div>
-      {previewErr ? (
-        <section className="notice">{previewErr}</section>
-      ) : (
-        <div className="swatches">
-          {swatches.map((c, i) => (
-            <span key={i} className="swatch" style={{ background: rgbCss(c) }} />
-          ))}
+      <h3 className="group-title">RGB Control</h3>
+
+      <div style={{ display: 'grid', gap: '1rem', marginBottom: '1.5rem' }}>
+        {/* Device Selector */}
+        <div>
+          <label>
+            <strong>Device</strong>
+            <select
+              value={selectedDeviceId || ''}
+              onChange={(e) => {
+                setSelectedDeviceId(e.target.value || null);
+                setSelectedZoneId(null);
+              }}
+              style={{ width: '100%', padding: '0.5rem', marginTop: '0.3rem' }}
+            >
+              <option value="">Select a device...</option>
+              {(devices || []).map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} ({d.vendor || 'Unknown'})
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
+
+        {/* Zone Selector */}
+        {selectedDevice?.rgb_details && selectedDevice.rgb_details.zones.length > 0 && (
+          <div>
+            <label>
+              <strong>Zone</strong>
+              <select
+                value={selectedZoneId ?? ''}
+                onChange={(e) => setSelectedZoneId(parseInt(e.target.value, 10))}
+                style={{ width: '100%', padding: '0.5rem', marginTop: '0.3rem' }}
+              >
+                <option value="">Select a zone...</option>
+                {selectedDevice.rgb_details.zones.map((z) => (
+                  <option key={z.id} value={z.id}>
+                    {z.name} ({z.led_count} LEDs)
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+
+        {/* Color Picker */}
+        {selectedZone && (
+          <div>
+            <label>
+              <strong>Color</strong>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.5rem', marginTop: '0.5rem' }}>
+                <div>
+                  <label>
+                    Red
+                    <input
+                      type="range"
+                      min="0"
+                      max="255"
+                      value={color.r}
+                      onChange={(e) => setColor({ ...color, r: parseInt(e.target.value, 10) })}
+                      style={{ width: '100%' }}
+                    />
+                    <small>{color.r}</small>
+                  </label>
+                </div>
+                <div>
+                  <label>
+                    Green
+                    <input
+                      type="range"
+                      min="0"
+                      max="255"
+                      value={color.g}
+                      onChange={(e) => setColor({ ...color, g: parseInt(e.target.value, 10) })}
+                      style={{ width: '100%' }}
+                    />
+                    <small>{color.g}</small>
+                  </label>
+                </div>
+                <div>
+                  <label>
+                    Blue
+                    <input
+                      type="range"
+                      min="0"
+                      max="255"
+                      value={color.b}
+                      onChange={(e) => setColor({ ...color, b: parseInt(e.target.value, 10) })}
+                      style={{ width: '100%' }}
+                    />
+                    <small>{color.b}</small>
+                  </label>
+                </div>
+              </div>
+              <div
+                style={{
+                  width: '100%',
+                  height: '40px',
+                  backgroundColor: `rgb(${color.r}, ${color.g}, ${color.b})`,
+                  borderRadius: '4px',
+                  marginTop: '0.5rem',
+                  border: '1px solid #666',
+                }}
+              />
+            </label>
+          </div>
+        )}
+
+        {/* Apply Button */}
+        {selectedZone && (
+          <button
+            onClick={handleApplyColor}
+            disabled={loading}
+            style={{
+              padding: '0.75rem',
+              backgroundColor: loading ? '#555' : '#6fd3a0',
+              color: '#fff',
+              border: 'none',
+              borderRadius: '4px',
+              cursor: loading ? 'not-allowed' : 'pointer',
+              fontWeight: 500,
+              fontSize: '1em',
+            }}
+          >
+            {loading ? 'Applying...' : 'Apply Color'}
+          </button>
+        )}
+      </div>
+
+      {!selectedDevice && devices && devices.length === 0 && (
+        <section className="notice">
+          No RGB devices discovered. Make sure OpenRGB is running at 127.0.0.1:6742
+        </section>
       )}
-      <small className="muted">
-        Preview is computed by the effect engine (first frame) — it drives no hardware.
-      </small>
+
+      {selectedDevice && (!selectedDevice.rgb_details || selectedDevice.rgb_details.zones.length === 0) && (
+        <section className="notice">
+          No zones available for this device.
+        </section>
+      )}
     </div>
   );
 }
@@ -628,6 +767,292 @@ export function SensorsPanel() {
           </table>
         )}
       </div>
+    </div>
+  );
+}
+
+// --- Devices (RGB Discovery) ---
+
+function classifyDevice(name: string, vendor: string, device_type: string): { type: string; icon: string } {
+  const nameLower = (name || '').toLowerCase();
+  const vendorLower = (vendor || '').toLowerCase();
+  const combined = `${nameLower} ${vendorLower}`;
+
+  // Motherboard
+  if (combined.includes('motherboard') || combined.includes('prime') || combined.includes('aura')) {
+    return { type: 'Motherboard', icon: '🖥️' };
+  }
+
+  // Keyboard
+  if (combined.includes('keyboard') || combined.includes('keychron')) {
+    return { type: 'Keyboard', icon: '⌨️' };
+  }
+
+  // Mouse
+  if (combined.includes('mouse') || combined.includes('rodent')) {
+    return { type: 'Mouse', icon: '🖱️' };
+  }
+
+  // Headset/Audio
+  if (combined.includes('headset') || combined.includes('headphone') || combined.includes('audio')) {
+    return { type: 'Headset', icon: '🎧' };
+  }
+
+  // Fan/Cooler
+  if (combined.includes('fan') || combined.includes('cooler') || combined.includes('pump')) {
+    return { type: 'Cooler', icon: '❄️' };
+  }
+
+  // GPU
+  if (combined.includes('gpu') || combined.includes('graphics') || combined.includes('radeon')) {
+    return { type: 'Graphics Card', icon: '🎮' };
+  }
+
+  // Case/LED Controller
+  if (combined.includes('case') || combined.includes('controller') || combined.includes('hub')) {
+    return { type: 'Controller', icon: '🎛️' };
+  }
+
+  // Fallback
+  return { type: 'RGB Device', icon: '💡' };
+}
+
+function DeviceCard({ device }: { device: DeviceRecord }) {
+  const [expanded, setExpanded] = useState(false);
+  const hasDetails = device.rgb_details && device.rgb_details.zones.length > 0;
+  const { type: deviceType, icon } = classifyDevice(device.name, device.vendor || '', device.device_type);
+
+  const isConnected = device.connection === 'Connected';
+  const totalLeds = device.rgb_details?.zones.reduce((sum, z) => sum + z.led_count, 0) || 0;
+
+  return (
+    <article className={isConnected ? '' : 'card-nodata'} style={{
+      borderLeft: isConnected ? '4px solid #6fd3a0' : '4px solid #666',
+    }}>
+      <div
+        className="card-head"
+        style={{ marginBottom: '0.75rem' }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1 }}>
+          <span style={{ fontSize: '1.2em' }}>{icon}</span>
+          <div>
+            <p className="muted" style={{ margin: '0 0 0.2rem 0' }}>{device.name.toUpperCase()}</p>
+            <small style={{ opacity: 0.7 }}>{deviceType}</small>
+          </div>
+        </div>
+        <span
+          className={`chip chip-${isConnected ? 'available' : 'unavailable'}`}
+          style={{
+            backgroundColor: isConnected ? '#4a6e5c' : '#5a4a4a',
+            color: '#fff',
+            cursor: 'default',
+            pointerEvents: 'none',
+          }}
+        >
+          {isConnected ? '● Connected' : 'Disconnected'}
+        </span>
+      </div>
+
+      <div style={{ marginBottom: '0.75rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.75rem' }}>
+          {device.vendor && (
+            <small style={{ opacity: 0.8 }}>
+              <strong>Vendor:</strong> {device.vendor}
+            </small>
+          )}
+          {totalLeds > 0 && (
+            <small style={{ opacity: 0.8 }}>
+              <strong>LEDs:</strong> {totalLeds}
+            </small>
+          )}
+          {device.rgb_details?.zones.length ? (
+            <small style={{ opacity: 0.8 }}>
+              <strong>Zones:</strong> {device.rgb_details.zones.length}
+            </small>
+          ) : null}
+          {device.firmware && (
+            <small style={{ opacity: 0.8 }}>
+              <strong>Firmware:</strong> {device.firmware}
+            </small>
+          )}
+        </div>
+      </div>
+
+      {device.product && (
+        <small style={{ display: 'block', opacity: 0.7, marginBottom: '0.5rem' }}>
+          {device.product}
+        </small>
+      )}
+
+      {hasDetails && (
+        <div
+          onClick={() => setExpanded(!expanded)}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+            marginTop: '0.75rem',
+            paddingTop: '0.75rem',
+            borderTop: '1px solid rgba(111, 211, 160, 0.2)',
+            cursor: 'pointer',
+            color: '#6fd3a0',
+            fontSize: '0.9em',
+            userSelect: 'none',
+          }}
+        >
+          <span>{expanded ? '▼' : '▶'}</span>
+          <span>Details</span>
+        </div>
+      )}
+
+      {expanded && device.rgb_details && (
+        <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid #3a4450', opacity: 0.9 }}>
+          {device.rgb_details.zones.length > 0 && (
+            <div style={{ marginBottom: '1rem' }}>
+              <h4 style={{ marginBottom: '0.75rem', fontSize: '0.95em', fontWeight: 600, color: '#6fd3a0' }}>
+                Zones ({device.rgb_details.zones.length})
+              </h4>
+              <div style={{ display: 'grid', gap: '0.5rem', paddingLeft: '0.5rem' }}>
+                {device.rgb_details.zones.map((zone) => (
+                  <small key={zone.id} style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>{zone.name}</span>
+                    <span style={{ opacity: 0.7 }}>{zone.led_count} LED{zone.led_count !== 1 ? 's' : ''}</span>
+                  </small>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {device.rgb_details.modes.length > 0 && (
+            <div style={{ marginBottom: '1rem' }}>
+              <h4 style={{ marginBottom: '0.75rem', fontSize: '0.95em', fontWeight: 600, color: '#6fd3a0' }}>
+                Modes ({device.rgb_details.modes.length})
+              </h4>
+              <div style={{ display: 'grid', gap: '0.5rem', paddingLeft: '0.5rem' }}>
+                {device.rgb_details.modes.slice(0, 8).map((mode) => (
+                  <small key={mode.id} style={{ opacity: 0.8 }}>
+                    {mode.name}
+                  </small>
+                ))}
+                {device.rgb_details.modes.length > 8 && (
+                  <small style={{ opacity: 0.6, fontStyle: 'italic' }}>
+                    ...and {device.rgb_details.modes.length - 8} more
+                  </small>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid #3a4450' }}>
+            <small style={{ opacity: 0.6, display: 'block', marginBottom: '0.3rem' }}>
+              ID: <code style={{ fontSize: '0.8em' }}>{device.id}</code>
+            </small>
+            <small style={{ opacity: 0.6, display: 'block' }}>
+              Provider: {device.provider}
+            </small>
+          </div>
+        </div>
+      )}
+    </article>
+  );
+}
+
+export function DevicesPanel() {
+  const [devices, setDevices] = useState<DeviceRecord[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const discoverDevices = async () => {
+    if (loading) return; // Prevent duplicate concurrent requests
+    setLoading(true);
+    setError(null);
+    try {
+      if (!isTauri) {
+        setError('Not running inside the Tauri shell.');
+        setDevices([]);
+        return;
+      }
+      const discovered = await discoverRgbDevices();
+      setDevices(discovered);
+    } catch (e) {
+      setError(String(e));
+      setDevices([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Initial discovery on mount
+  useEffect(() => {
+    discoverDevices();
+  }, []);
+
+  // Determine UI state
+  let state: 'unsupported' | 'loading' | 'error' | 'empty' | 'populated' = 'loading';
+  if (!isTauri) state = 'unsupported';
+  else if (error) state = 'error';
+  else if (loading) state = 'loading';
+  else if (!devices || devices.length === 0) state = 'empty';
+  else state = 'populated';
+
+  return (
+    <div>
+      <GatedNotice>
+        Device discovery is read-only. No lighting controls are available. Device information is displayed for reference only.
+      </GatedNotice>
+
+      {state === 'unsupported' && (
+        <section className="notice">
+          <strong>Not running in Tauri.</strong> Device discovery is only available inside the Shookshmam PC application.
+        </section>
+      )}
+
+      {state === 'error' && (
+        <section className="notice notice-error">
+          <strong>Discovery failed:</strong> {error}
+        </section>
+      )}
+
+      {state === 'empty' && !loading && (
+        <section className="notice">
+          <strong>No devices discovered.</strong> OpenRGB may not be running, or no compatible devices were found.
+        </section>
+      )}
+
+      <div className="controls" style={{ marginBottom: '1rem' }}>
+        <button
+          onClick={discoverDevices}
+          disabled={loading}
+          style={{
+            padding: '0.5rem 1rem',
+            backgroundColor: loading ? '#555' : '#6fd3a0',
+            color: '#fff',
+            border: 'none',
+            borderRadius: '4px',
+            cursor: loading ? 'not-allowed' : 'pointer',
+            fontWeight: 500,
+          }}
+        >
+          {loading ? 'Discovering...' : 'Refresh Devices'}
+        </button>
+      </div>
+
+      {state === 'populated' && devices && devices.length > 0 && (
+        <div>
+          <h3 className="group-title">RGB Devices ({devices.length})</h3>
+          <div className="grid">
+            {devices.map((device) => (
+              <DeviceCard key={device.id} device={device} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {state === 'loading' && (
+        <section style={{ textAlign: 'center', padding: '2rem', color: '#888' }}>
+          Discovering devices...
+        </section>
+      )}
     </div>
   );
 }

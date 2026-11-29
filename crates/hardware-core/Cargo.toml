@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 shookshmam-sensor-model.workspace = true
+shookshmam-device-model.workspace = true
 serde.workspace = true
 winreg = { version = "0.52", optional = true }
 

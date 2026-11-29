@@ -104,6 +104,8 @@ pub struct DeviceRecord {
     pub last_seen_unix_ms: i64,
     pub provider: String,
     pub capabilities: Vec<CapabilityState>,
+    /// Extended RGB device details (zones, LEDs, modes). Only present for RGB devices.
+    pub rgb_details: Option<RgbDeviceDetails>,
 }
 
 impl DeviceRecord {
@@ -127,7 +129,13 @@ impl DeviceRecord {
             last_seen_unix_ms,
             provider: provider.into(),
             capabilities: Vec::new(),
+            rgb_details: None,
         }
+    }
+
+    pub fn with_rgb_details(mut self, details: RgbDeviceDetails) -> Self {
+        self.rgb_details = Some(details);
+        self
     }
 
     pub fn with_capability(mut self, capability: Capability, validation: ValidationStatus) -> Self {
@@ -166,6 +174,52 @@ impl DeviceRecord {
 /// Deterministic and independent of USB enumeration order (PHASE-2-SPEC §3).
 pub fn logical_device_id(controller_id: &str, port: u8) -> String {
     format!("lianli:{}:port{}", controller_id.trim(), port)
+}
+
+/// A lighting zone within a device (e.g., a strip, segment, or area).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LightingZone {
+    pub id: u32,
+    pub name: String,
+    pub zone_type: String,         // e.g., "Linear", "Matrix", "Single"
+    pub led_count: u32,
+    pub start_index: u32,
+    pub is_matrix: bool,
+    pub matrix_width: Option<u32>,
+    pub matrix_height: Option<u32>,
+}
+
+/// An individual LED within a zone.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LightingLED {
+    pub index: u32,
+    pub name: Option<String>,
+    pub zone_index: u32,
+    pub x: Option<u32>,
+    pub y: Option<u32>,
+}
+
+/// A supported lighting mode or effect.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LightingMode {
+    pub id: u32,
+    pub name: String,
+    pub description: Option<String>,
+    pub flags: u32,                // Bitflags from OpenRGB protocol
+    pub speed_min: Option<u32>,
+    pub speed_max: Option<u32>,
+    pub brightness_min: Option<u32>,
+    pub brightness_max: Option<u32>,
+    pub color_modes: Vec<String>,
+    pub has_direction: bool,
+}
+
+/// Extended device information for detailed RGB device discovery.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RgbDeviceDetails {
+    pub zones: Vec<LightingZone>,
+    pub leds: Vec<LightingLED>,
+    pub modes: Vec<LightingMode>,
 }
 
 #[cfg(test)]

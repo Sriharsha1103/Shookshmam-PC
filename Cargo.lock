@@ -3155,6 +3155,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "shookshmam-device-model",
  "shookshmam-hardware-core",
  "shookshmam-sensor-model",
  "winreg 0.52.0",
@@ -3179,6 +3180,7 @@ name = "shookshmam-hardware-core"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "shookshmam-device-model",
  "shookshmam-sensor-model",
  "winreg 0.52.0",
 ]

@@ -64,6 +64,70 @@ export interface Diagnostics {
   errored: number;
 }
 
+// --- Device Discovery (RGB, controllers, etc.) ---
+
+export type DeviceType = 'Controller' | 'Fan' | 'Lcd' | 'LightingZone' | 'Pump' | 'Other';
+export type ConnectionState = 'Connected' | 'Disconnected' | 'Unknown';
+export type ValidationStatus = 'Validated' | 'Unvalidated' | 'Unsupported';
+
+export interface CapabilityState {
+  capability: string;      // e.g., "RgbEffectWrite"
+  validation: ValidationStatus;
+}
+
+export interface LightingZone {
+  id: number;
+  name: string;
+  zone_type: string;
+  led_count: number;
+  start_index: number;
+  is_matrix: boolean;
+  matrix_width?: number;
+  matrix_height?: number;
+}
+
+export interface LightingLED {
+  index: number;
+  name?: string;
+  zone_index: number;
+  x?: number;
+  y?: number;
+}
+
+export interface LightingMode {
+  id: number;
+  name: string;
+  description?: string;
+  flags: number;
+  speed_min?: number;
+  speed_max?: number;
+  brightness_min?: number;
+  brightness_max?: number;
+  color_modes: string[];
+  has_direction: boolean;
+}
+
+export interface RgbDeviceDetails {
+  zones: LightingZone[];
+  leds: LightingLED[];
+  modes: LightingMode[];
+}
+
+export interface DeviceRecord {
+  id: string;
+  name: string;
+  device_type: DeviceType;
+  vendor?: string;
+  product?: string;
+  revision?: string;
+  firmware?: string;
+  connection: ConnectionState;
+  last_seen_unix_ms: number;
+  provider: string;
+  capabilities: CapabilityState[];
+  rgb_details?: RgbDeviceDetails;
+}
+
 // --- HWiNFO Gadget Registry metadata ---
 
 export type HWInfoSensorCategory =

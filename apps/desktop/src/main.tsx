@@ -10,7 +10,7 @@ import type {
   Snapshot,
 } from './types';
 import { getConfig, getDiagnostics, getSnapshot, isTauri, onSnapshot } from './api';
-import { CoolingPanel, LightingPanel, ProfilesPanel, SensorsPanel } from './panels';
+import { CoolingPanel, DevicesPanel, LightingPanel, ProfilesPanel, SensorsPanel } from './panels';
 
 const CATEGORY_ORDER: SensorCategory[] = [
   'temperature',
@@ -43,10 +43,11 @@ const STATUS_LABEL: Record<SensorStatus, string> = {
   error: 'error',
 };
 
-type Tab = 'monitoring' | 'sensors' | 'cooling' | 'lighting' | 'profiles';
+type Tab = 'monitoring' | 'sensors' | 'devices' | 'cooling' | 'lighting' | 'profiles';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'monitoring', label: 'Monitoring' },
   { id: 'sensors', label: 'Sensors' },
+  { id: 'devices', label: 'Devices' },
   { id: 'cooling', label: 'Cooling' },
   { id: 'lighting', label: 'Lighting' },
   { id: 'profiles', label: 'Profiles' },
@@ -372,6 +373,7 @@ function App() {
 
       {tab === 'monitoring' && <MonitoringView snapshot={snapshot} error={error} />}
       {tab === 'sensors' && <SensorsPanel />}
+      {tab === 'devices' && <DevicesPanel />}
       {tab === 'cooling' && <CoolingPanel />}
       {tab === 'lighting' && <LightingPanel />}
       {tab === 'profiles' && <ProfilesPanel />}

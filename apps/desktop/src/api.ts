@@ -9,6 +9,7 @@ import type {
   ApplyPlan,
   ChannelInfo,
   Diagnostics,
+  DeviceRecord,
   Effect,
   FanCurve,
   HWInfoInventory,
@@ -38,6 +39,21 @@ export function getDiagnostics(): Promise<Diagnostics> {
 
 export function getHWInfoSensors(): Promise<HWInfoInventory> {
   return invoke<HWInfoInventory>('get_hwinfo_sensors');
+}
+
+export function discoverRgbDevices(): Promise<DeviceRecord[]> {
+  return invoke<DeviceRecord[]>('discover_rgb_devices');
+}
+
+export function setRgbColor(
+  deviceId: number,
+  zoneId: number,
+  ledCount: number,
+  r: number,
+  g: number,
+  b: number,
+): Promise<string> {
+  return invoke<string>('set_rgb_color', { device_id: deviceId, zone_id: zoneId, led_count: ledCount, r, g, b });
 }
 
 export function onSnapshot(cb: (snap: Snapshot) => void): Promise<UnlistenFn> {

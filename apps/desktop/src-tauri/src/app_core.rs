@@ -10,12 +10,14 @@ use serde::Serialize;
 use shookshmam_adapter_linux::HwmonProvider;
 use shookshmam_adapter_system::SystemProvider;
 #[cfg(target_os = "windows")]
-use shookshmam_adapter_windows::{WindowsSensorProvider, HWInfoVSBProvider};
+use shookshmam_adapter_windows::{WindowsSensorProvider, HWInfoVSBProvider, openrgb::OpenRGBProvider};
 use shookshmam_hardware_core::{
     now_unix_ms, CollectResult, Diagnostics, ProviderStatus, Registry,
     discover_hwinfo_metadata, HWInfoInventory,
+    DeviceRegistry,
 };
 use shookshmam_sensor_model::{DeviceDescriptor, Snapshot};
+use shookshmam_device_model::DeviceRecord;
 use shookshmam_telemetry::{
     retention_cutoff_ms, HistoryStore, MemoryHistory, Sample, Scheduler, SqliteHistory,
     TelemetryTracker,
@@ -57,6 +59,7 @@ impl Default for AppConfig {
 
 pub struct Core {
     registry: Registry,
+    device_registry: DeviceRegistry,
     tracker: TelemetryTracker,
     scheduler: Scheduler,
     history: Box<dyn HistoryStore + Send>,
@@ -64,6 +67,8 @@ pub struct Core {
     latest: Snapshot,
     last_providers: Vec<ProviderStatus>,
     last_prune_day: i64,
+    last_discovered_devices: Vec<DeviceRecord>,
+    last_device_providers: Vec<DeviceProviderStatus>,
     // Phase 2-5 modeled surfaces (all unvalidated / read-only until HIL).
     fan_channels: Vec<ChannelInfo>,
     fan_curves: Vec<FanCurve>,
@@ -72,6 +77,8 @@ pub struct Core {
     /// Where to export a flat telemetry file for external widgets (Rainmeter).
     export_path: Option<std::path::PathBuf>,
 }
+
+use shookshmam_hardware_core::device_registry::DeviceProviderStatus;
 
 impl Core {
     /// Build the core, registering the simulation provider plus the native
@@ -92,11 +99,17 @@ impl Core {
         #[cfg(target_os = "linux")]
         registry.register(Box::new(HwmonProvider::new()));
 
+        let mut device_registry = DeviceRegistry::new();
+        // Device discovery: OpenRGB on Windows for RGB device enumeration
+        #[cfg(target_os = "windows")]
+        device_registry.register(Box::new(OpenRGBProvider::new()));
+
         let config = AppConfig::default();
         let interval = registry.effective_interval_ms(config.sample_interval_ms);
 
         Core {
             registry,
+            device_registry,
             // A reading is stale after ~3 missed intervals, dropped after ~10.
             tracker: TelemetryTracker::new(interval as i64 * 3, interval as i64 * 10),
             scheduler: Scheduler::new(interval),
@@ -105,6 +118,8 @@ impl Core {
             latest: Snapshot::new(now_unix_ms(), Vec::new()),
             last_providers: Vec::new(),
             last_prune_day: 0,
+            last_discovered_devices: Vec::new(),
+            last_device_providers: Vec::new(),
             fan_channels: model_fan_channels(),
             fan_curves: ["quiet", "balanced", "performance"]
                 .into_iter()
@@ -197,6 +212,13 @@ impl Core {
         self.scheduler.due(now_ms)
     }
 
+    pub fn discover_devices(&mut self, now_ms: i64) -> Vec<DeviceRecord> {
+        let result = self.device_registry.discover(now_ms);
+        self.last_discovered_devices = result.devices.clone();
+        self.last_device_providers = result.providers;
+        result.devices
+    }
+
     fn diagnostics(&self) -> Diagnostics {
         let result = CollectResult {
             snapshot: self.latest.clone(),
@@ -243,6 +265,15 @@ pub fn get_snapshot(state: tauri::State<'_, AppState>) -> Result<Snapshot, Strin
 pub fn get_devices(state: tauri::State<'_, AppState>) -> Result<Vec<DeviceDescriptor>, String> {
     let core = state.0.lock().map_err(|e| e.to_string())?;
     Ok(core.registry.discover_devices())
+}
+
+#[tauri::command]
+pub fn discover_rgb_devices(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<DeviceRecord>, String> {
+    let mut core = state.0.lock().map_err(|e| e.to_string())?;
+    let devices = core.discover_devices(now_unix_ms());
+    Ok(devices)
 }
 
 #[tauri::command]
@@ -440,6 +471,21 @@ pub fn preview_profile(
 pub fn get_support_bundle(state: tauri::State<'_, AppState>) -> Result<SupportBundle, String> {
     let core = state.0.lock().map_err(|e| e.to_string())?;
     Ok(core.support_bundle())
+}
+
+#[tauri::command]
+pub fn set_rgb_color(
+    device_id: u32,
+    zone_id: u32,
+    led_count: u16,
+    r: u8,
+    g: u8,
+    b: u8,
+) -> Result<String, String> {
+    let provider = OpenRGBProvider::new();
+    provider
+        .set_zone_color(device_id, zone_id, led_count, r, g, b)
+        .map_err(|e| format!("RGB control failed: {}", e))
 }
 
 #[cfg(test)]
