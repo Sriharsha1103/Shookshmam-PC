@@ -211,6 +211,38 @@ fn query_fan_speeds() -> Result<Vec<(String, f64)>, HardwareError> {
         })
 }
 
+/// Query WMI for CPU model name via PowerShell.
+/// Returns the CPU model (e.g., "AMD Ryzen 5 5600G").
+fn query_cpu_model() -> Result<String, HardwareError> {
+    let output = Command::new("powershell")
+        .args(&[
+            "-NoProfile",
+            "-Command",
+            "Get-WmiObject Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1 Name | ConvertTo-Json",
+        ])
+        .output()
+        .map_err(|e| HardwareError::Io(format!("PowerShell exec failed: {}", e)))?;
+
+    if !output.status.success() {
+        return Err(HardwareError::Io("Failed to query CPU model".into()));
+    }
+
+    let stdout = String::from_utf8(output.stdout)
+        .map_err(|e| HardwareError::Io(format!("UTF-8 decode: {}", e)))?;
+
+    // Parse JSON to get the Name field
+    let trimmed = stdout.trim();
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        if let Some(name) = value.get("Name") {
+            if let Some(name_str) = name.as_str() {
+                return Ok(name_str.to_string());
+            }
+        }
+    }
+
+    Err(HardwareError::Io("Could not parse CPU model".into()))
+}
+
 /// Parse PowerShell JSON output containing an array of objects or a single object.
 /// Extracts field_name (string) and field_value (numeric) from each object.
 /// Handles: empty input, single object `{...}`, and array `[{...}, ...]`.
@@ -466,6 +498,9 @@ impl SensorProvider for HWInfoVSBProvider {
         let ts = now_unix_ms();
         let mut readings = Vec::new();
 
+        // Try to get CPU model once for all CPU readings
+        let cpu_model = query_cpu_model().ok();
+
         for vsb_reading in &snapshot.readings {
             let category = match vsb_reading.guess_category() {
                 "temperature" => SensorCategory::Temperature,
@@ -487,7 +522,12 @@ impl SensorProvider for HWInfoVSBProvider {
 
             // Include device name (hardware model) in the sensor name for UI access
             // Format: "Device: Label" e.g. "CPU [#0]: AMD Ryzen 5 5600G: CPU (Tctl/Tdie)"
-            let sensor_name = format!("{}: {}", vsb_reading.sensor, vsb_reading.label);
+            // If the sensor is a CPU reading and HWiNFO doesn't include the model, add it from Windows
+            let sensor_name = if vsb_reading.sensor.to_lowercase().starts_with("cpu") && !vsb_reading.sensor.contains(':') && cpu_model.is_some() {
+                format!("{}: {}: {}", vsb_reading.sensor, cpu_model.as_ref().unwrap(), vsb_reading.label)
+            } else {
+                format!("{}: {}", vsb_reading.sensor, vsb_reading.label)
+            };
 
             if let Some(numeric) = vsb_reading.numeric_value {
                 readings.push(SensorReading::available(

@@ -468,7 +468,8 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
                 const id = (fn.id || '').toLowerCase();
                 const name = (fn.name || '').toLowerCase();
                 // Exclude GPU fans; include everything else
-                return !id.includes('gpu') && !name.includes('gpu');
+                // Also exclude entries with no usable value (Unsupported/Unavailable sensors)
+                return !id.includes('gpu') && !name.includes('gpu') && usable(fn);
               });
 
               if (mbFans.length === 0) return null;
