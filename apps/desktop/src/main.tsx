@@ -505,32 +505,32 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
 
             {/* GPU fans */}
             {(() => {
-              // Try multiple filter patterns to catch GPU fan data
-              // Pattern 1: HWiNFO format "hwinfo.gpu...fan_speed"
-              // Pattern 2: ADLX format "gpu.fan.speed"
-              // Pattern 3: Generic GPU fan readings
-              const gpuFans = fans.filter((fn) => {
+              // Filter GPU fan sensors by their actual unit:
+              // - RPM readings are fan tachometer outputs
+              // - % readings are PWM control/duty cycle
+              const gpuFanRpm = fans.filter((fn) => {
                 const id = (fn.id || '').toLowerCase();
                 const name = (fn.name || '').toLowerCase();
+                const unit = (fn.unit || '').toUpperCase();
 
-                // Check if it's a GPU fan reading
-                // Pattern: GPU device + fan sensor (don't require specific unit words)
-                const isGpuFan = (id.includes('gpu') || id.includes('radeon')) &&
-                                (id.includes('fan') || name.includes('fan'));
-
-                return isGpuFan;
-              });
-
-              const gpuFanPwm = rs.find((r) => {
-                const id = (r.id || '').toLowerCase();
-                const name = (r.name || '').toLowerCase();
-                // Look for GPU fan PWM/percentage reading
+                // GPU fan sensor with RPM unit
                 return (id.includes('gpu') || id.includes('radeon')) &&
                        (id.includes('fan') || name.includes('fan')) &&
-                       (id.includes('pwm') || id.includes('percentage') || name.includes('pwm'));
+                       unit === 'RPM';
               });
 
-              if (gpuFans.length === 0) {
+              const gpuFanPwm = fans.filter((fn) => {
+                const id = (fn.id || '').toLowerCase();
+                const name = (fn.name || '').toLowerCase();
+                const unit = (fn.unit || '').toUpperCase();
+
+                // GPU fan sensor with % unit (PWM percentage)
+                return (id.includes('gpu') || id.includes('radeon')) &&
+                       (id.includes('fan') || name.includes('fan')) &&
+                       unit === '%';
+              });
+
+              if (gpuFanRpm.length === 0 && gpuFanPwm.length === 0) {
                 return null;
               }
 
@@ -545,13 +545,13 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
                   <div style={{ fontSize: '11px', letterSpacing: '.12em', color: '#9aacc0', marginTop: '12px', marginBottom: '8px', textTransform: 'uppercase', fontWeight: 700 }}>
                     GPU Fans
                   </div>
-                  {gpuFans.map((fn) => {
+                  {gpuFanRpm.map((fn) => {
                     const rpmValue = usable(fn) ? (fn.value as number) : 0;
                     const isStopped = rpmValue === 0;
 
                     return (
                       <div key={fn.id} className="stat">
-                        <span className="stat-label">GPU Fan</span>
+                        <span className="stat-label">GPU Fan Speed</span>
                         <span className="stat-val">
                           {formatValue(fn)}
                           {isStopped && usable(fn) && <small className="muted"> · Fan stopped</small>}
@@ -560,12 +560,12 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
                     );
                   })}
 
-                  {gpuFanPwm && usable(gpuFanPwm) && (
-                    <div className="stat">
+                  {gpuFanPwm.map((fn) => (
+                    <div key={fn.id} className="stat">
                       <span className="stat-label">GPU Fan PWM</span>
-                      <span className="stat-val">{formatValue(gpuFanPwm)}</span>
+                      <span className="stat-val">{formatValue(fn)}</span>
                     </div>
-                  )}
+                  ))}
                 </>
               );
             })()}

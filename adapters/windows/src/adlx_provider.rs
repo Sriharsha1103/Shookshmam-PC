@@ -182,7 +182,8 @@ impl SensorProvider for ADLXProvider {
                 continue;
             };
 
-            readings.push(SensorReading::available(
+            // Create reading with the actual unit from the metric, not the canonical unit
+            let mut reading = SensorReading::available(
                 sensor_id,
                 device_id,
                 metric.metric_name.clone(),
@@ -190,7 +191,10 @@ impl SensorProvider for ADLXProvider {
                 metric.value,
                 SOURCE,
                 ts,
-            ));
+            );
+            // Override unit with the actual unit from HWiNFO (e.g., % for PWM, RPM for fan speed)
+            reading.unit = metric.unit.clone();
+            readings.push(reading);
         }
 
         Ok(readings)
