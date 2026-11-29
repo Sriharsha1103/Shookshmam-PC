@@ -182,86 +182,105 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
     return false;
   });
 
-  // Get actual hardware names (derive from sensor data or use defaults)
-  const getCpuName = (): string => {
-    // Look for CPU identification in device_id or name fields
-    for (const r of rs) {
-      const id = (r.device_id || '').toLowerCase();
-      const name = (r.name || '').toLowerCase();
+  // Extract unslug hardware name (hwinfo.cpu__0__amd_ryzen_5_5600g... -> AMD Ryzen 5 5600G)
+  const unslugHardwareName = (slugged: string): string | null => {
+    if (!slugged) return null;
 
-      // Match patterns like "cpu__0__amd_ryzen" or similar
-      if (id.includes('amd_ryzen') || id.includes('ryzen')) {
-        const match = id.match(/amd_ryzen[_\s]*(\d+)[_\s]*(\d+)([a-z])?/i);
-        if (match) {
-          const series = match[1];
-          const model = match[2];
-          const suffix = match[3] || 'g';
-          return `AMD Ryzen ${series} ${model}${suffix.toUpperCase()}`;
+    // Convert underscores and capital letters: amd_ryzen_5_5600g -> AMD Ryzen 5 5600G
+    return slugged
+      .split('_')
+      .map((part) => {
+        // Handle numbers: "5600g" -> "5600G"
+        const numMatch = part.match(/^(\d+)(.*)$/);
+        if (numMatch) {
+          return numMatch[1] + (numMatch[2] ? numMatch[2].toUpperCase() : '');
         }
-      }
+        // Capitalize first letter: "ryzen" -> "Ryzen"
+        return part.charAt(0).toUpperCase() + part.slice(1);
+      })
+      .join(' ');
+  };
 
-      // Check if name field has CPU model info
-      if (name.includes('ryzen') || name.includes('amd')) {
-        return r.name;
+  // Get actual hardware names from sensor ID pattern: hwinfo.cpu__0__MODEL.label__parts
+  const getCpuName = (): string => {
+    for (const r of rs) {
+      const id = (r.id || '');
+      // Match hwinfo.cpu__0__HARDWARE_MODEL.xxx
+      const match = id.match(/^hwinfo\.cpu__\d+__([^.]+)\./);
+      if (match && match[1]) {
+        const name = unslugHardwareName(match[1]);
+        if (name) return name;
       }
     }
     return 'CPU';
   };
 
   const getGpuName = (): string => {
-    // Look for GPU model identification
     for (const r of rs) {
-      const id = (r.device_id || '').toLowerCase();
-      const name = (r.name || '').toLowerCase();
-
-      // Match RX 9070, RX 7900, etc.
-      if (id.includes('rx_9070') || id.includes('radeon_rx_9070')) {
-        return 'AMD Radeon RX 9070';
-      }
-      if (id.includes('radeon_rx') || id.includes('rx')) {
-        const match = id.match(/(?:radeon_)?rx[_\s]*(\d+)(?:xt)?/i);
-        if (match) {
-          return `AMD Radeon RX ${match[1]}`;
-        }
-      }
-
-      // Check name field
-      if (name.includes('radeon')) {
-        return r.name;
+      const id = (r.id || '');
+      // Match hwinfo.gpu__0__HARDWARE_MODEL.xxx
+      const match = id.match(/^hwinfo\.gpu__\d+__([^.]+)\./);
+      if (match && match[1]) {
+        const name = unslugHardwareName(match[1]);
+        if (name && !name.toLowerCase().includes('usage')) return name;
       }
     }
     return 'GPU';
   };
 
-  // Identify physical drives and map their temperature sensors
-  const identifyPhysicalDrives = () => {
-    const drives: Record<string, { name: string; temps: SensorReading[] }> = {};
+  // Map drive temperatures: identify specific SSDs or show drive temps generically
+  const getDriveTemperatures = (): Array<{ name: string; temp: SensorReading | null }> => {
+    const p5Temps: SensorReading[] = [];
+    const p3Temps: SensorReading[] = [];
+    const otherDriveTemps: SensorReading[] = [];
 
-    for (const temp of temps) {
-      const id = (temp.id || '').toLowerCase();
+    for (const temp of supplementaryTemps) {
       const name = (temp.name || '').toLowerCase();
-      const deviceId = (temp.device_id || '').toLowerCase();
+      const id = (temp.id || '').toLowerCase();
 
-      // Identify specific SSDs by model
-      if (name.includes('crucial') && name.includes('p5')) {
-        const key = 'crucial_p5_1tb';
-        if (!drives[key]) {
-          drives[key] = { name: 'Crucial P5 Plus 1TB', temps: [] };
-        }
-        drives[key].temps.push(temp);
-      } else if (name.includes('crucial') && name.includes('p3')) {
-        const key = 'crucial_p3_1tb';
-        if (!drives[key]) {
-          drives[key] = { name: 'Crucial P3 1TB', temps: [] };
-        }
-        drives[key].temps.push(temp);
+      // Try to identify specific SSDs
+      if ((name.includes('crucial') || id.includes('crucial')) &&
+          (name.includes('p5') || id.includes('p5'))) {
+        p5Temps.push(temp);
+      } else if ((name.includes('crucial') || id.includes('crucial')) &&
+                 (name.includes('p3') || id.includes('p3'))) {
+        p3Temps.push(temp);
+      } else if (name.includes('drive') || id.includes('drive') ||
+                 name.includes('nvme') || id.includes('nvme') ||
+                 name.includes('ssd') || id.includes('ssd') ||
+                 name.includes('storage') || id.includes('storage')) {
+        otherDriveTemps.push(temp);
       }
     }
 
-    return drives;
-  };
+    // Build result array
+    const result: Array<{ name: string; temp: SensorReading | null }> = [];
 
-  const drivesMap = identifyPhysicalDrives();
+    if (p5Temps.length > 0) {
+      const max = p5Temps.reduce<SensorReading | null>((m, t) => {
+        if (!usable(t)) return m;
+        if (!m || (t.value as number) > (m.value as number)) return t;
+        return m;
+      }, null);
+      result.push({ name: 'Crucial P5 Plus 1TB', temp: max });
+    }
+
+    if (p3Temps.length > 0) {
+      const max = p3Temps.reduce<SensorReading | null>((m, t) => {
+        if (!usable(t)) return m;
+        if (!m || (t.value as number) > (m.value as number)) return t;
+        return m;
+      }, null);
+      result.push({ name: 'Crucial P3 1TB', temp: max });
+    }
+
+    // Show other identified drive temps with their sensor name
+    for (const temp of otherDriveTemps) {
+      result.push({ name: temp.name, temp });
+    }
+
+    return result;
+  };
 
   const cpuUsage = byId('cpu.utilization.total');
   const cpuClock = byId('cpu.frequency.core');
@@ -385,23 +404,15 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
                 </div>
               ) : null;
             })()}
-            {/* Show identified physical drives */}
-            {Object.entries(drivesMap).map(([key, drive]) => {
-              const maxTemp = drive.temps.reduce<SensorReading | null>((max, t) => {
-                if (!usable(t)) return max;
-                if (!max || (t.value as number) > (max.value as number)) return t;
-                return max;
-              }, null);
-
-              return (
-                <div key={key} className="stat">
-                  <span className="stat-label">{drive.name}</span>
-                  <span className="stat-val">
-                    {maxTemp ? formatValue(maxTemp) : '—'}
-                  </span>
-                </div>
-              );
-            })}
+            {/* Show identified physical drives and other drive temperatures */}
+            {getDriveTemperatures().map((drive) => (
+              <div key={drive.name} className="stat">
+                <span className="stat-label">{drive.name}</span>
+                <span className="stat-val">
+                  {drive.temp ? formatValue(drive.temp) : '—'}
+                </span>
+              </div>
+            ))}
           </div>
         </article>
 
@@ -410,36 +421,31 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
             <span className="panel-title">FANS</span>
           </div>
           <div className="tele-list">
-            {fans.length === 0 && (
-              <small className="muted">No fan tachometers exposed on this platform.</small>
-            )}
-            {fans.map((fn) => {
-              // Improve fan labeling with friendly names
-              const getFanLabel = (fanName: string): string => {
-                const name = fanName.toLowerCase();
-                if (name.includes('cpu_fan') || name.includes('cpu fan')) return 'CPU Fan';
-                if (name.includes('cpu_opt') || name.includes('cpu opt')) return 'CPU OPT';
-                if (name.includes('chassis_fan_1') || name.includes('chassis fan 1')) return 'Chassis Fan 1';
-                if (name.includes('chassis_fan_2') || name.includes('chassis fan 2')) return 'Chassis Fan 2';
-                if (name.includes('gpu_fan') || name.includes('gpu fan')) return 'GPU Fan';
-                if (name.includes('pump')) return 'Pump';
-                return fanName;
-              };
+            {(() => {
+              const gpuFans = fans.filter((fn) => {
+                const name = (fn.name || '').toLowerCase();
+                return name.includes('gpu') && name.includes('fan');
+              });
 
-              const label = getFanLabel(fn.name);
-              const rpmValue = usable(fn) ? (fn.value as number) : 0;
-              const isStopped = rpmValue === 0;
+              if (gpuFans.length === 0) {
+                return <small className="muted">No GPU fan tachometer exposed on this platform.</small>;
+              }
 
-              return (
-                <div key={fn.id} className="stat">
-                  <span className="stat-label">{label}</span>
-                  <span className="stat-val">
-                    {formatValue(fn)}
-                    {isStopped && usable(fn) && <small className="muted"> · Fan stopped</small>}
-                  </span>
-                </div>
-              );
-            })}
+              return gpuFans.map((fn) => {
+                const rpmValue = usable(fn) ? (fn.value as number) : 0;
+                const isStopped = rpmValue === 0;
+
+                return (
+                  <div key={fn.id} className="stat">
+                    <span className="stat-label">GPU Fan</span>
+                    <span className="stat-val">
+                      {formatValue(fn)}
+                      {isStopped && usable(fn) && <small className="muted"> · Fan stopped</small>}
+                    </span>
+                  </div>
+                );
+              });
+            })()}
           </div>
         </article>
       </div>
