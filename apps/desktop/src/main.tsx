@@ -168,6 +168,101 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
   const temps = rs.filter((x) => x.category === 'temperature');
   const fans = rs.filter((x) => x.category === 'fan_speed');
 
+  // Filter temperatures: exclude CPU/GPU core temps, show only supplementary component temps
+  const supplementaryTemps = temps.filter((t) => {
+    const name = (t.name + t.id).toLowerCase();
+    // Exclude CPU and GPU core/main temperatures
+    if (/^cpu|^gpu|core|hotspot|edge|amdgpu|tctl|k10|package/.test(name)) {
+      return false;
+    }
+    // Include supplementary component temperatures
+    if (/nvme|ssd|sata|drive|storage|ram|dimm|memory|motherboard|vrm|vcore/.test(name)) {
+      return true;
+    }
+    return false;
+  });
+
+  // Get actual hardware names (derive from sensor data or use defaults)
+  const getCpuName = (): string => {
+    // Look for CPU identification in device_id or name fields
+    for (const r of rs) {
+      const id = (r.device_id || '').toLowerCase();
+      const name = (r.name || '').toLowerCase();
+
+      // Match patterns like "cpu__0__amd_ryzen" or similar
+      if (id.includes('amd_ryzen') || id.includes('ryzen')) {
+        const match = id.match(/amd_ryzen[_\s]*(\d+)[_\s]*(\d+)([a-z])?/i);
+        if (match) {
+          const series = match[1];
+          const model = match[2];
+          const suffix = match[3] || 'g';
+          return `AMD Ryzen ${series} ${model}${suffix.toUpperCase()}`;
+        }
+      }
+
+      // Check if name field has CPU model info
+      if (name.includes('ryzen') || name.includes('amd')) {
+        return r.name;
+      }
+    }
+    return 'CPU';
+  };
+
+  const getGpuName = (): string => {
+    // Look for GPU model identification
+    for (const r of rs) {
+      const id = (r.device_id || '').toLowerCase();
+      const name = (r.name || '').toLowerCase();
+
+      // Match RX 9070, RX 7900, etc.
+      if (id.includes('rx_9070') || id.includes('radeon_rx_9070')) {
+        return 'AMD Radeon RX 9070';
+      }
+      if (id.includes('radeon_rx') || id.includes('rx')) {
+        const match = id.match(/(?:radeon_)?rx[_\s]*(\d+)(?:xt)?/i);
+        if (match) {
+          return `AMD Radeon RX ${match[1]}`;
+        }
+      }
+
+      // Check name field
+      if (name.includes('radeon')) {
+        return r.name;
+      }
+    }
+    return 'GPU';
+  };
+
+  // Identify physical drives and map their temperature sensors
+  const identifyPhysicalDrives = () => {
+    const drives: Record<string, { name: string; temps: SensorReading[] }> = {};
+
+    for (const temp of temps) {
+      const id = (temp.id || '').toLowerCase();
+      const name = (temp.name || '').toLowerCase();
+      const deviceId = (temp.device_id || '').toLowerCase();
+
+      // Identify specific SSDs by model
+      if (name.includes('crucial') && name.includes('p5')) {
+        const key = 'crucial_p5_1tb';
+        if (!drives[key]) {
+          drives[key] = { name: 'Crucial P5 Plus 1TB', temps: [] };
+        }
+        drives[key].temps.push(temp);
+      } else if (name.includes('crucial') && name.includes('p3')) {
+        const key = 'crucial_p3_1tb';
+        if (!drives[key]) {
+          drives[key] = { name: 'Crucial P3 1TB', temps: [] };
+        }
+        drives[key].temps.push(temp);
+      }
+    }
+
+    return drives;
+  };
+
+  const drivesMap = identifyPhysicalDrives();
+
   const cpuUsage = byId('cpu.utilization.total');
   const cpuClock = byId('cpu.frequency.core');
   const cpuCores = byId('cpu.cores');
@@ -207,8 +302,7 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
       <div className="panels">
         <article className="panel">
           <div className="panel-head">
-            <span className="panel-title">CPU</span>
-            <small className="muted">{cpuUsage?.source ?? ''}</small>
+            <span className="panel-title">{getCpuName().toUpperCase()}</span>
           </div>
           <div className="panel-body">
             <Gauge
@@ -227,8 +321,7 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
 
         <article className="panel">
           <div className="panel-head">
-            <span className="panel-title">GPU</span>
-            <small className="muted">{gpuUsage?.source ?? ''}</small>
+            <span className="panel-title">{getGpuName().toUpperCase()}</span>
           </div>
           <div className="panel-body">
             <Gauge
@@ -278,13 +371,37 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
             <span className="panel-title">TEMPERATURES</span>
           </div>
           <div className="tele-list">
-            {temps.length === 0 && <small className="muted">No temperature sensors exposed.</small>}
-            {temps.map((t) => (
-              <div key={t.id} className="stat">
-                <span className="stat-label">{t.name}</span>
-                <span className="stat-val">{formatValue(t)}</span>
-              </div>
-            ))}
+            {supplementaryTemps.length === 0 && (
+              <small className="muted">No component temperature sensors available. CPU and GPU temperatures are shown above.</small>
+            )}
+            {/* Show motherboard temperature if available */}
+            {(() => {
+              const mbTemp = supplementaryTemps.find((t) => /motherboard/.test(t.name + t.id)) ||
+                supplementaryTemps.find((t) => /vrm|vcore/.test(t.name + t.id));
+              return mbTemp ? (
+                <div className="stat">
+                  <span className="stat-label">Motherboard</span>
+                  <span className="stat-val">{formatValue(mbTemp)}</span>
+                </div>
+              ) : null;
+            })()}
+            {/* Show identified physical drives */}
+            {Object.entries(drivesMap).map(([key, drive]) => {
+              const maxTemp = drive.temps.reduce<SensorReading | null>((max, t) => {
+                if (!usable(t)) return max;
+                if (!max || (t.value as number) > (max.value as number)) return t;
+                return max;
+              }, null);
+
+              return (
+                <div key={key} className="stat">
+                  <span className="stat-label">{drive.name}</span>
+                  <span className="stat-val">
+                    {maxTemp ? formatValue(maxTemp) : '—'}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </article>
 
@@ -296,12 +413,33 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
             {fans.length === 0 && (
               <small className="muted">No fan tachometers exposed on this platform.</small>
             )}
-            {fans.map((fn) => (
-              <div key={fn.id} className="stat">
-                <span className="stat-label">{fn.name}</span>
-                <span className="stat-val">{formatValue(fn)}</span>
-              </div>
-            ))}
+            {fans.map((fn) => {
+              // Improve fan labeling with friendly names
+              const getFanLabel = (fanName: string): string => {
+                const name = fanName.toLowerCase();
+                if (name.includes('cpu_fan') || name.includes('cpu fan')) return 'CPU Fan';
+                if (name.includes('cpu_opt') || name.includes('cpu opt')) return 'CPU OPT';
+                if (name.includes('chassis_fan_1') || name.includes('chassis fan 1')) return 'Chassis Fan 1';
+                if (name.includes('chassis_fan_2') || name.includes('chassis fan 2')) return 'Chassis Fan 2';
+                if (name.includes('gpu_fan') || name.includes('gpu fan')) return 'GPU Fan';
+                if (name.includes('pump')) return 'Pump';
+                return fanName;
+              };
+
+              const label = getFanLabel(fn.name);
+              const rpmValue = usable(fn) ? (fn.value as number) : 0;
+              const isStopped = rpmValue === 0;
+
+              return (
+                <div key={fn.id} className="stat">
+                  <span className="stat-label">{label}</span>
+                  <span className="stat-val">
+                    {formatValue(fn)}
+                    {isStopped && usable(fn) && <small className="muted"> · Fan stopped</small>}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </article>
       </div>
@@ -348,7 +486,7 @@ function App() {
           <h1>Shookshmam PC</h1>
           <p className="muted">Phases 1–5 · monitoring + gated control</p>
         </div>
-        <span className="pill">{config?.read_only === false ? 'CONTROL' : 'READ-ONLY MODE'}</span>
+        {config?.read_only === false && <span className="pill">CONTROL</span>}
       </header>
 
       <nav className="tabs">

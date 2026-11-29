@@ -75,7 +75,7 @@ export interface CapabilityState {
   validation: ValidationStatus;
 }
 
-export interface LightingZone {
+export interface LightingZoneOpenRGB {
   id: number;
   name: string;
   zone_type: string;
@@ -108,7 +108,7 @@ export interface LightingMode {
 }
 
 export interface RgbDeviceDetails {
-  zones: LightingZone[];
+  zones: LightingZoneOpenRGB[];
   leds: LightingLED[];
   modes: LightingMode[];
 }
