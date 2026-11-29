@@ -514,9 +514,9 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
                 const name = (fn.name || '').toLowerCase();
 
                 // Check if it's a GPU fan reading
+                // Pattern: GPU device + fan sensor (don't require specific unit words)
                 const isGpuFan = (id.includes('gpu') || id.includes('radeon')) &&
-                                (id.includes('fan') || name.includes('fan')) &&
-                                (id.includes('speed') || id.includes('rpm') || name.includes('rpm'));
+                                (id.includes('fan') || name.includes('fan'));
 
                 return isGpuFan;
               });
@@ -524,14 +524,14 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
               const gpuFanPwm = rs.find((r) => {
                 const id = (r.id || '').toLowerCase();
                 const name = (r.name || '').toLowerCase();
+                // Look for GPU fan PWM/percentage reading
                 return (id.includes('gpu') || id.includes('radeon')) &&
                        (id.includes('fan') || name.includes('fan')) &&
-                       (id.includes('percentage') || id.includes('pwm'));
+                       (id.includes('pwm') || id.includes('percentage') || name.includes('pwm'));
               });
 
               if (gpuFans.length === 0) {
-                // GPU fans not available - might be HWiNFO not monitoring GPU, or ADLX not exposing fan data
-                return <small className="muted">No GPU fan telemetry. Configure HWiNFO to monitor GPU or check driver.</small>;
+                return null;
               }
 
               return (
