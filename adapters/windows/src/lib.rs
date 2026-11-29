@@ -484,13 +484,25 @@ impl SensorProvider for HWInfoVSBProvider {
         // Try to get the snapshot to verify HWiNFO is available
         match self.get_snapshot() {
             Ok(snapshot) if !snapshot.readings.is_empty() => {
-                // Create a device descriptor for HWiNFO (single virtual device containing all readings)
-                Ok(vec![DeviceDescriptor {
+                let mut devices = vec![DeviceDescriptor {
                     id: "hwinfo-vsb-0".into(),
                     name: "HWiNFO Gadget Registry".into(),
                     kind: DeviceKind::Motherboard,
                     source: HWINFO_VSB_SOURCE.into(),
-                }])
+                }];
+
+                // Also expose CPU as a stable device (for robust hardware identification)
+                // The CPU model is sourced from Windows and embedded in the device name
+                if let Ok(cpu_model) = query_cpu_model() {
+                    devices.push(DeviceDescriptor {
+                        id: "cpu0".into(),
+                        name: format!("CPU ({})", cpu_model),
+                        kind: DeviceKind::Cpu,
+                        source: HWINFO_VSB_SOURCE.into(),
+                    });
+                }
+
+                Ok(devices)
             }
             Ok(_) => {
                 // VSB available but no readings yet
@@ -501,6 +513,72 @@ impl SensorProvider for HWInfoVSBProvider {
     }
 
     fn read_snapshot(&self, device_id: &str) -> Result<Vec<SensorReading>, HardwareError> {
+        // Handle stable CPU device (independent of editable sensor names)
+        if device_id == "cpu0" {
+            // Return CPU-specific readings from HWiNFO with stable device identity
+            let snapshot = self.get_snapshot()?;
+            let ts = now_unix_ms();
+            let mut readings = Vec::new();
+            let cpu_model = query_cpu_model().ok();
+
+            for vsb_reading in &snapshot.readings {
+                let id_lower = (vsb_reading.sensor).to_lowercase();
+                // Filter for CPU readings only
+                if !id_lower.starts_with("cpu") {
+                    continue;
+                }
+
+                let category = match vsb_reading.guess_category() {
+                    "temperature" => SensorCategory::Temperature,
+                    "frequency" => SensorCategory::Frequency,
+                    "utilization" => SensorCategory::Utilization,
+                    "voltage" => SensorCategory::Voltage,
+                    "power" => SensorCategory::Power,
+                    "fan_speed" => SensorCategory::FanSpeed,
+                    "memory" => SensorCategory::Memory,
+                    "storage_health" => SensorCategory::StorageHealth,
+                    _ => SensorCategory::Utilization,
+                };
+
+                let sensor_id = format!(
+                    "hwinfo.{}.{}",
+                    slug(&vsb_reading.sensor),
+                    slug(&vsb_reading.label)
+                );
+
+                // Include CPU model in sensor name for stable identification
+                let sensor_name = if let Some(ref model) = cpu_model {
+                    format!("{}: {}: {}", vsb_reading.sensor, model, vsb_reading.label)
+                } else {
+                    format!("{}: {}", vsb_reading.sensor, vsb_reading.label)
+                };
+
+                if let Some(numeric) = vsb_reading.numeric_value {
+                    readings.push(SensorReading::available(
+                        sensor_id,
+                        "cpu0",
+                        sensor_name,
+                        category,
+                        numeric,
+                        HWINFO_VSB_SOURCE,
+                        ts,
+                    ));
+                } else {
+                    readings.push(SensorReading::without_value(
+                        sensor_id,
+                        "cpu0",
+                        sensor_name,
+                        category,
+                        HWINFO_VSB_SOURCE,
+                        SensorStatus::Unavailable,
+                        ts,
+                    ).with_note(&format!("Could not parse numeric value from: {}", vsb_reading.value)));
+                }
+            }
+
+            return Ok(readings);
+        }
+
         if device_id != "hwinfo-vsb-0" {
             return Err(HardwareError::DeviceUnavailable);
         }

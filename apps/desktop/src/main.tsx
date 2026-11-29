@@ -201,42 +201,38 @@ function MonitoringView({ snapshot, error }: { snapshot: Snapshot | null; error:
       .join(' ');
   };
 
-  // Get actual CPU name from HWiNFO sensor readings or Windows query
-  // Expected formats:
-  // 1. "CPU [#0]: AMD Ryzen 5 5600G: CPU (Tctl/Tdie)" (backend added model)
-  // 2. "CPU [#0]: CPU (Tctl/Tdie)" (backend couldn't add model)
+  // Get actual CPU name from stable device descriptor
+  // The CPU device is exposed by backend as "cpu0" with model in device context
+  // This is independent of editable sensor display names
   const getCpuName = (): string => {
-    // Try to find CPU model from sensor name
+    // Check for stable CPU device descriptor (device_id = "cpu0")
+    // Backend exposes it with model: "CPU (AMD Ryzen 5 5600G)"
+    const cpuReading = rs.find((r) => {
+      const deviceId = (r.device_id || '').toLowerCase();
+      return deviceId === 'cpu0';
+    });
+
+    if (cpuReading) {
+      // Extract model from sensor name when device_id is cpu0
+      const name = (cpuReading.name || '');
+      const modelMatch = name.match(/(AMD Ryzen [0-9]+\s+[0-9]+[a-z]?|Intel [^:,\n]+|AMD [^:,\n]+)/i);
+      if (modelMatch) {
+        return modelMatch[1].trim();
+      }
+    }
+
+    // Fallback: try to find CPU model from any HWiNFO CPU sensor (legacy format)
     for (const r of rs) {
       const id = (r.id || '').toLowerCase();
-      const name = (r.name || '');
-
       if (id.includes('hwinfo.cpu')) {
-        const parts = name.split(': ');
-
-        // Case 1: "CPU [#0]: AMD Ryzen 5 5600G: CPU (Tctl/Tdie)" (3+ parts)
-        if (parts.length >= 3) {
-          const deviceName = parts.slice(0, 2).join(': ');
-          if (deviceName.includes('Ryzen') || deviceName.includes('Intel') || deviceName.includes('AMD')) {
-            return deviceName;
-          }
-        }
-
-        // Case 2: "CPU [#0]: CPU (Tctl/Tdie)" (2 parts) - try to query model separately
-        if (parts.length === 2) {
-          // Extract model from Windows WMI via snapshot if available
-          // Look for other readings that might have model info
-          const cpuModel = rs.find(r => {
-            const rid = (r.id || '').toLowerCase();
-            return rid.includes('hwinfo.cpu') && (r.name || '').match(/ryzen|intel|core/i);
-          });
-          if (cpuModel) {
-            const match = (cpuModel.name || '').match(/(AMD Ryzen [0-9]+\s+[0-9]+[a-z]?|Intel.*?(?=:|$))/i);
-            if (match) return match[1].trim();
-          }
+        const name = (r.name || '');
+        const modelMatch = name.match(/(AMD Ryzen [0-9]+\s+[0-9]+[a-z]?|Intel [^:,\n]+|AMD [^:,\n]+)/i);
+        if (modelMatch) {
+          return modelMatch[1].trim();
         }
       }
     }
+
     return 'CPU';
   };
 
